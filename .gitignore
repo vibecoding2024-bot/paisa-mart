@@ -22,6 +22,8 @@ __pycache__/
 !android/app/debug.keystore
 keystore.properties
 **/keystore.properties
+# Local release outputs (signed AABs, deployment packages, the upload key): never in Git.
+/release/
 google-service-account*.json
 *service-account*.json
 # Archives and local databases can carry .env files, customer data or Git history.
