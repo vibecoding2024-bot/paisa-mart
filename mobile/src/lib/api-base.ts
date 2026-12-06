@@ -8,6 +8,12 @@
  */
 export const PRODUCTION_API_ORIGIN = 'https://paisa-mart.com';
 
+/**
+ * The isolated DEV environment (its own process and SQLite database, test data only; see docs/dev-environment).
+ * It is the only host under the production domain a test build may use, and only over HTTPS.
+ */
+export const DEV_API_ORIGIN = 'https://dev.paisa-mart.com';
+
 // Each variable is referenced literally so Expo can inline it at build time.
 const configured =
   process.env.EXPO_PUBLIC_API_URL ||
@@ -22,13 +28,15 @@ export const IS_TEST_BUILD = process.env.EXPO_PUBLIC_TEST_ENV === '1';
 export function resolveApiBase(value: string, testBuild: boolean): string {
   const base = (value || PRODUCTION_API_ORIGIN).replace(/\/+$/, '');
   if (testBuild) {
-    let host = '';
+    let url: URL;
     try {
-      host = new URL(base).hostname.toLowerCase();
+      url = new URL(base);
     } catch {
       throw new Error('Test build has an invalid API URL; refusing to start.');
     }
-    if (host === 'paisa-mart.com' || host.endsWith('.paisa-mart.com')) {
+    const host = url.hostname.toLowerCase();
+    const isDevEnvironment = url.protocol === 'https:' && url.host.toLowerCase() === new URL(DEV_API_ORIGIN).host;
+    if (!isDevEnvironment && (host === 'paisa-mart.com' || host.endsWith('.paisa-mart.com'))) {
       throw new Error('Test build resolved to the production API; refusing to start.');
     }
   }
