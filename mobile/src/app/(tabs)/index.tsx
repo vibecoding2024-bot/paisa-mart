@@ -44,6 +44,7 @@ import {
   getTimeBasedGreeting,
 } from "@/lib/user-profile-store";
 import { useFeatureFlags } from "@/lib/feature-flags";
+import { WALLET_BBPS_ENABLED } from "@/lib/payments-core";
 import { useNotificationStore } from "@/lib/notification-store";
 import { useApprovedPayouts, formatPayoutTotal } from "@/lib/customer-payout-api";
 import PressableScale from "@/components/PressableScale";
@@ -139,6 +140,10 @@ const QUICK_ACTION_APPEARANCE = [
   {
     icon: Wallet,
     label: "Cash on Credit Card",
+    // With the Wallet/BBPS feature flag on, Home shows this Everyday essentials card as "Wallet" and opens
+    // the Wallet screen. Flag off (default): original label and behaviour. The shared module label is unchanged.
+    homeLabel: WALLET_BBPS_ENABLED ? "Wallet" : undefined,
+    route: WALLET_BBPS_ENABLED ? ("/wallet" as const) : undefined,
     color: "#8B5CF6",
     bg: "#F5F3FF",
     categoryId: "cash-cards",
@@ -147,6 +152,8 @@ const QUICK_ACTION_APPEARANCE = [
   {
     icon: Smartphone,
     label: "Recharge & Pay Bills",
+    // Flag on: opens the BBPS Services screen. Flag off (default): original behaviour.
+    route: WALLET_BBPS_ENABLED ? ("/bbps" as const) : undefined,
     color: "#7C3AED",
     bg: "#F5F3FF",
     categoryId: "recharge-bills",
@@ -162,7 +169,10 @@ const QUICK_ACTION_APPEARANCE = [
   },
 ];
 
-const QUICK_ACTIONS = PRODUCT_MODULES.map(module => ({ ...QUICK_ACTION_APPEARANCE.find(action => action.categoryId === module.id)!, label: module.label }));
+const QUICK_ACTIONS = PRODUCT_MODULES.map(module => {
+  const appearance = QUICK_ACTION_APPEARANCE.find(action => action.categoryId === module.id)!;
+  return { ...appearance, label: appearance.homeLabel ?? module.label };
+});
 
 export default function HomeScreen() {
   const { width } = useWindowDimensions();
@@ -185,7 +195,15 @@ export default function HomeScreen() {
   const [comingSoonModule, setComingSoonModule] =
     useState<ComingSoonModule | null>(null);
 
-  const handleQuickAction = (categoryId: string, isScreen?: boolean) => {
+  const handleQuickAction = (
+    categoryId: string,
+    isScreen?: boolean,
+    route?: "/wallet" | "/bbps",
+  ) => {
+    if (route) {
+      router.push(route);
+      return;
+    }
     if (categoryId === "gold-loans" && !goldLoanEnabled) {
       setComingSoonModule("gold-loans");
       return;
@@ -481,7 +499,9 @@ export default function HomeScreen() {
           {QUICK_ACTIONS.filter((action) => action.isScreen).map((action) => (
             <PressableScale
               key={action.categoryId}
-              onPress={() => handleQuickAction(action.categoryId, true)}
+              onPress={() =>
+                handleQuickAction(action.categoryId, true, action.route)
+              }
               style={{
                 flex: 1,
                 paddingVertical: 20,
