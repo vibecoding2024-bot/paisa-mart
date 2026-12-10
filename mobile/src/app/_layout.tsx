@@ -68,6 +68,8 @@ function RootLayoutNav({ colorScheme }: { colorScheme: 'light' | 'dark' | null |
         <Stack.Screen name="cash-cards" options={{ headerShown: false }} />
         <Stack.Screen name="recharge-bills" options={{ headerShown: false }} />
         <Stack.Screen name="travel-tickets" options={{ headerShown: false }} />
+        <Stack.Screen name="wallet" options={{ headerShown: false }} />
+        <Stack.Screen name="bbps" options={{ headerShown: false }} />
         <Stack.Screen name="travel/flights" options={{ headerShown: false }} />
         <Stack.Screen name="travel/hotels" options={{ headerShown: false }} />
         <Stack.Screen name="travel/bus" options={{ headerShown: false }} />

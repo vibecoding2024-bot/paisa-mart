@@ -139,6 +139,10 @@ const QUICK_ACTION_APPEARANCE = [
   {
     icon: Wallet,
     label: "Cash on Credit Card",
+    // Home shows this Everyday essentials card as "Wallet" and opens the Wallet screen.
+    // The shared module label (admin, applications) is unchanged.
+    homeLabel: "Wallet",
+    route: "/wallet" as const,
     color: "#8B5CF6",
     bg: "#F5F3FF",
     categoryId: "cash-cards",
@@ -147,6 +151,8 @@ const QUICK_ACTION_APPEARANCE = [
   {
     icon: Smartphone,
     label: "Recharge & Pay Bills",
+    // Opens the BBPS Services screen.
+    route: "/bbps" as const,
     color: "#7C3AED",
     bg: "#F5F3FF",
     categoryId: "recharge-bills",
@@ -162,7 +168,10 @@ const QUICK_ACTION_APPEARANCE = [
   },
 ];
 
-const QUICK_ACTIONS = PRODUCT_MODULES.map(module => ({ ...QUICK_ACTION_APPEARANCE.find(action => action.categoryId === module.id)!, label: module.label }));
+const QUICK_ACTIONS = PRODUCT_MODULES.map(module => {
+  const appearance = QUICK_ACTION_APPEARANCE.find(action => action.categoryId === module.id)!;
+  return { ...appearance, label: appearance.homeLabel ?? module.label };
+});
 
 export default function HomeScreen() {
   const { width } = useWindowDimensions();
@@ -185,7 +194,15 @@ export default function HomeScreen() {
   const [comingSoonModule, setComingSoonModule] =
     useState<ComingSoonModule | null>(null);
 
-  const handleQuickAction = (categoryId: string, isScreen?: boolean) => {
+  const handleQuickAction = (
+    categoryId: string,
+    isScreen?: boolean,
+    route?: "/wallet" | "/bbps",
+  ) => {
+    if (route) {
+      router.push(route);
+      return;
+    }
     if (categoryId === "gold-loans" && !goldLoanEnabled) {
       setComingSoonModule("gold-loans");
       return;
@@ -481,7 +498,9 @@ export default function HomeScreen() {
           {QUICK_ACTIONS.filter((action) => action.isScreen).map((action) => (
             <PressableScale
               key={action.categoryId}
-              onPress={() => handleQuickAction(action.categoryId, true)}
+              onPress={() =>
+                handleQuickAction(action.categoryId, true, action.route)
+              }
               style={{
                 flex: 1,
                 paddingVertical: 20,
