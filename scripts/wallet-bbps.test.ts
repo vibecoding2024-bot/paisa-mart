@@ -5,6 +5,7 @@ import {
   ServiceNotLiveError,
   assertDemoMode,
   formatRupees,
+  isFlagOn,
   isValidIfsc,
   isValidMobile,
   isValidUpiId,
@@ -53,6 +54,10 @@ describe('payments mode', () => {
   });
   test('the test environment is a demo build', () => {
     expect(PAYMENTS_MODE).toBe('demo');
+  });
+  test('the Wallet/BBPS feature flag is off unless explicitly set to 1 or true', () => {
+    for (const off of [undefined, '', '0', 'false', 'off', 'no', 'yes', ' ']) expect(isFlagOn(off)).toBe(false);
+    for (const on of ['1', 'true', 'TRUE', ' true ', ' 1 ']) expect(isFlagOn(on)).toBe(true);
   });
 });
 

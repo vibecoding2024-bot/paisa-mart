@@ -44,6 +44,7 @@ import {
   getTimeBasedGreeting,
 } from "@/lib/user-profile-store";
 import { useFeatureFlags } from "@/lib/feature-flags";
+import { WALLET_BBPS_ENABLED } from "@/lib/payments-core";
 import { useNotificationStore } from "@/lib/notification-store";
 import { useApprovedPayouts, formatPayoutTotal } from "@/lib/customer-payout-api";
 import PressableScale from "@/components/PressableScale";
@@ -139,10 +140,10 @@ const QUICK_ACTION_APPEARANCE = [
   {
     icon: Wallet,
     label: "Cash on Credit Card",
-    // Home shows this Everyday essentials card as "Wallet" and opens the Wallet screen.
-    // The shared module label (admin, applications) is unchanged.
-    homeLabel: "Wallet",
-    route: "/wallet" as const,
+    // With the Wallet/BBPS feature flag on, Home shows this Everyday essentials card as "Wallet" and opens
+    // the Wallet screen. Flag off (default): original label and behaviour. The shared module label is unchanged.
+    homeLabel: WALLET_BBPS_ENABLED ? "Wallet" : undefined,
+    route: WALLET_BBPS_ENABLED ? ("/wallet" as const) : undefined,
     color: "#8B5CF6",
     bg: "#F5F3FF",
     categoryId: "cash-cards",
@@ -151,8 +152,8 @@ const QUICK_ACTION_APPEARANCE = [
   {
     icon: Smartphone,
     label: "Recharge & Pay Bills",
-    // Opens the BBPS Services screen.
-    route: "/bbps" as const,
+    // Flag on: opens the BBPS Services screen. Flag off (default): original behaviour.
+    route: WALLET_BBPS_ENABLED ? ("/bbps" as const) : undefined,
     color: "#7C3AED",
     bg: "#F5F3FF",
     categoryId: "recharge-bills",

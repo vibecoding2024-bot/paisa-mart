@@ -1,10 +1,15 @@
 // Isolated browser QA for the Home "Everyday essentials" changes, the Wallet screens and BBPS Services.
 // Synthetic profile, all external network blocked, mock payment services only: no real money, OTP or payout.
 //
-//   node scripts/check-wallet-bbps.mjs <web-export-dir> <screenshot-dir> <demo|not-live> [site-host]
+//   node scripts/check-wallet-bbps.mjs <web-export-dir> <screenshot-dir> <demo|not-live|flag-off|reference> [site-host]
 //
-// demo:     a test build (EXPO_PUBLIC_TEST_ENV=1). Runs every wallet and bill flow end to end with sample data.
-// not-live: a production-style build. Proves nothing is simulated: no balance, no receipts, "not live" errors.
+// demo:      a test build with EXPO_PUBLIC_WALLET_BBPS_ENABLED=1 (and EXPO_PUBLIC_TEST_ENV=1). Runs every wallet and
+//            bill flow end to end with sample data.
+// not-live:  a production-style build with the flag on. Proves nothing is simulated: no balance, no receipts,
+//            "not live" errors.
+// flag-off:  a build with the flag off (the default). Home must show the original cards and behaviour, and direct
+//            links to /wallet and /bbps go back to Home. Records what Home shows and what each card opens.
+// reference: records the same observations for a build of main, to compare with flag-off (no Wallet checks).
 // site-host: optional host name the browser maps to this machine, e.g. the production web host, to prove a
 //            test build never shows demo data on the production website (run with not-live).
 import fs from 'node:fs';
@@ -19,7 +24,7 @@ const mode = process.argv[4] || 'demo';
 const siteHost = process.argv[5] || '127.0.0.1';
 if (!/^[a-z0-9.-]+$/i.test(siteHost)) throw Error('Invalid site host');
 const site = `http://${siteHost}:4768`;
-if (!['demo', 'not-live'].includes(mode)) throw Error('Mode must be demo or not-live');
+if (!['demo', 'not-live', 'flag-off', 'reference'].includes(mode)) throw Error('Mode must be demo, not-live, flag-off or reference');
 const downloads = path.join(output, 'downloads');
 fs.mkdirSync(downloads, { recursive: true });
 for (const name of fs.readdirSync(downloads)) fs.rmSync(path.join(downloads, name));
@@ -41,6 +46,7 @@ let ws, nextId = 0;
 const pending = new Map();
 const errors = [];
 const checks = [];
+const observations = {};
 const send = (method, params = {}) => new Promise((resolve, reject) => { const id = ++nextId; pending.set(id, { resolve, reject }); ws.send(JSON.stringify({ id, method, params })); });
 const evaluate = async expression => { const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw Error(r.exceptionDetails.text + ': ' + r.exceptionDetails.exception?.description); return r.result?.value; };
 async function waitFor(expression, label) {
@@ -75,6 +81,7 @@ const dismissKeyboardFocus = () => evaluate('document.activeElement&&document.ac
 const seed = { name: 'Ananya Rao', phoneNumber: '9000000000', email: 'preview@example.test', occupation: 'Self employed', qualification: 'Graduate', annualIncome: '300000', pincode: '500001', dateOfBirth: { day: '1', month: '1', year: '1990' }, createdAt: '2026-09-20T00:00:00.000Z' };
 const EXPLORE = ['Credit Cards', 'Bank Accounts', 'Home Loans', 'Personal Loans', 'Vehicle Loans', 'Business Loans', 'Insta Loans', 'Health Insurance', 'Life Insurance', 'Motor Insurance', 'Gold Loans', 'Real Estate'];
 const ESSENTIALS = ['Wallet', 'Recharge & Pay Bills', 'Travel & Tickets'];
+const ORIGINAL_ESSENTIALS = ['Cash on Credit Card', 'Recharge & Pay Bills', 'Travel & Tickets'];
 const WALLET_ITEMS = ['Wallet Balance', 'Add Money', 'Withdraw', 'Add Money via QR', 'Add Money via Credit Card', 'Credit Card Bill Payment', 'Withdraw to Bank', 'Statement History', 'Recent Activity', 'Contact Support'];
 const BBPS_TILES = ['Electricity', 'Credit Card Bill', 'Loan Repayment', 'Water', 'Gas Bill', 'FASTag Recharge', 'Broadband / Landline', 'DTH Recharge', 'Mobile Recharge', 'Mobile Postpaid', 'Cable TV'];
 
@@ -268,6 +275,45 @@ async function demoRun() {
   checks.push('Back from BBPS Services returns to Home');
 }
 
+// Flag off (and main): record what Home shows and where the two original cards lead, for a side-by-side comparison.
+const observePage = () => evaluate(`({path:location.pathname,text:document.body.innerText})`);
+async function observeCard(label, shot) {
+  await openHome(); await click(label); await sleep(1500);
+  const opened = await observePage();
+  await capture(shot);
+  let afterTerms = null;
+  if (opened.text.includes('I have read and agree to the Terms & Conditions above.')) {
+    await click('I have read and agree to the Terms & Conditions above.'); await click('I Agree — Continue'); await sleep(1500);
+    afterTerms = await observePage();
+    await capture(shot + '-after-terms');
+  }
+  return { opened, afterTerms };
+}
+
+async function originalHomeRun() {
+  await openHome();
+  if (mode === 'flag-off') {
+    await assert(`(()=>{const want=${JSON.stringify(ORIGINAL_ESSENTIALS)};const found=[...document.querySelectorAll('[role="button"]')].map(n=>n.textContent.trim()).filter(t=>want.includes(t));return JSON.stringify(found)===JSON.stringify(want)})()`, 'Flag off: Everyday essentials shows the original Cash on Credit Card, Recharge & Pay Bills, Travel & Tickets');
+    await assert(`![...document.querySelectorAll('[role="button"]')].some(n=>n.textContent.trim()==='Wallet')`, 'Flag off: no Wallet card on Home');
+    await assert(`(()=>{const text=document.body.innerText;return ${JSON.stringify(EXPLORE)}.every(l=>text.includes(l))})()`, 'Explore products still lists all 12 products');
+  }
+  observations.home = await evaluate(`(()=>{const want=${JSON.stringify(ORIGINAL_ESSENTIALS)};return {path:location.pathname,text:document.body.innerText,essentialsCards:[...document.querySelectorAll('[role="button"]')].filter(n=>want.includes(n.textContent.trim())).map(n=>n.outerHTML)}})()`);
+  await capture(mode + '-01-home');
+  await evaluate(`[...document.querySelectorAll('*')].find(n=>n.childElementCount===0&&n.textContent.trim()==='Everyday essentials')?.scrollIntoView({block:'center'})`);
+  await capture(mode + '-01b-home-everyday-essentials');
+  observations.cashOnCreditCard = await observeCard('Cash on Credit Card', mode + '-02-cash-on-credit-card');
+  observations.rechargeAndPayBills = await observeCard('Recharge & Pay Bills', mode + '-03-recharge-and-pay-bills');
+  if (mode === 'flag-off') {
+    checks.push('Flag off: Cash on Credit Card and Recharge & Pay Bills open their original screens (recorded for comparison with main)');
+    for (const link of ['/wallet', '/wallet/add-money', '/bbps', '/bbps/electricity']) {
+      await send('Page.navigate', { url: site + link });
+      await waitText("Let's grow.", 'home after direct link ' + link);
+      await assert(`!['/wallet','/bbps'].some(p=>location.pathname.startsWith(p))&&!document.body.innerText.includes('Wallet Balance')&&!document.body.innerText.includes('BBPS Services')`, `Flag off: direct link ${link} goes back to Home`);
+    }
+  }
+  await openHome();
+}
+
 async function notLiveRun() {
   await openHome();
   await checkHome();
@@ -313,7 +359,7 @@ try {
       return realFetch(input,init);
     };` });
   await viewport(390, 844);
-  if (mode === 'demo') await demoRun(); else await notLiveRun();
+  if (mode === 'demo') await demoRun(); else if (mode === 'not-live') await notLiveRun(); else await originalHomeRun();
 
   // Other tabs and the bottom navigation are untouched.
   for (const [label, text] of [['Products', 'Made for every ambition.'], ['Learn', 'A little learning. A lot of growth.'], ['Earnings', 'Amounts the Paisa Mart team has approved'], ['Profile', "A space that's yours."], ['Home', "Let's grow."]]) {
@@ -321,7 +367,7 @@ try {
   }
   if (errors.length) throw Error('Browser runtime errors: ' + errors.join('\n'));
   checks.push('No browser runtime exceptions');
-  fs.writeFileSync(path.join(output, `qa-report-${mode}-${siteHost}.json`), JSON.stringify({ mode, siteHost, checks, errors, profile: 'Synthetic test profile only', externalNetwork: 'Blocked; APIs mocked' }, null, 2));
+  fs.writeFileSync(path.join(output, `qa-report-${mode}-${siteHost}.json`), JSON.stringify({ mode, siteHost, checks, errors, observations, profile: 'Synthetic test profile only', externalNetwork: 'Blocked; APIs mocked' }, null, 2));
   console.log(JSON.stringify({ mode, siteHost, passed: checks.length, checks, screenshots: output }, null, 2));
 } catch (error) {
   if (ws?.readyState === WebSocket.OPEN) { console.error('Pre-capture: ' + await evaluate(`JSON.stringify((()=>{const leaf=[...document.querySelectorAll('*')].find(n=>n.childElementCount===0&&n.textContent.includes('I have read'));const chain=[];let n=leaf;while(n&&n!==document.body){const s=getComputedStyle(n);if(s.opacity!=='1'||s.visibility!=='visible'||s.display==='none')chain.push([n.tagName,s.opacity,s.visibility,s.display,s.animationName]);n=n.parentElement}return {vis:document.visibilityState,focus:document.hasFocus(),leaf:!!leaf,chain,len:document.body.innerText.length}})())`).catch(e => String(e))); await capture('failure-' + mode).catch(() => {}); console.error('Diagnostics: ' + await evaluate(`JSON.stringify({textLength:document.body.innerText.length,modals:document.querySelectorAll('[aria-modal="true"]').length,url:location.pathname})`).catch(() => '')); }

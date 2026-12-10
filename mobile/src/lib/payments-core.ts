@@ -13,6 +13,21 @@ import { API_BASE, IS_TEST_BUILD, PRODUCTION_API_ORIGIN } from './api-base';
  */
 export type PaymentsMode = 'demo' | 'not-live';
 
+/** Reads an on/off build flag. Only "1" or "true" turn it on; anything else, including unset, is off. */
+export function isFlagOn(value: string | undefined): boolean {
+  const normalized = (value ?? '').trim().toLowerCase();
+  return normalized === '1' || normalized === 'true';
+}
+
+/**
+ * Feature flag for the Wallet and BBPS Services screens: EXPO_PUBLIC_WALLET_BBPS_ENABLED, default OFF.
+ *  - Off: Home keeps the original "Cash on Credit Card" and "Recharge & Pay Bills" cards and behaviour, and a
+ *         direct link to /wallet or /bbps goes back to Home. Production builds keep it off until launch.
+ *  - On:  Home shows the Wallet card and opens /wallet and /bbps (still 'not-live' outside demo builds, below).
+ * Like every EXPO_PUBLIC_* value it is fixed when the app is built, so build with --clear or from a clean checkout.
+ */
+export const WALLET_BBPS_ENABLED: boolean = isFlagOn(process.env.EXPO_PUBLIC_WALLET_BBPS_ENABLED);
+
 export interface PaymentsEnvironment {
   isTestBuild: boolean;
   apiBase: string;
