@@ -5,7 +5,8 @@ import { useQuery } from '@tanstack/react-query';
 import { API_BASE } from './api-base';
 import { CUSTOMER_PRIVATE_QUERY, customerQueryKey } from './customer-private-query';
 import { useUserProfileStore } from './user-profile-store';
-export type CustomerPayout = { referenceNumber: string; productType: string; customerAmount: string; currency: string };
+/** productType 'referral-bonus' marks a ₹500 referral bonus; customerRatePercent is present for rate-based payouts only. */
+export type CustomerPayout = { referenceNumber: string; productType: string; customerAmount: string; currency: string; customerRatePercent?: string };
 export async function fetchCustomerPayouts(): Promise<CustomerPayout[]> {
   const token = Platform.OS === 'web' ? await AsyncStorage.getItem('paisa_mart_auth_token') : await SecureStore.getItemAsync('paisa_mart_auth_token');
   if (!token) throw new Error('Please sign in to view your payout details');

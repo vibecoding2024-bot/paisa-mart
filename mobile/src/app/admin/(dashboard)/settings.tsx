@@ -1,4 +1,5 @@
 import { SavedDirectory, StaffAccess, OperationsRecords, AuditAndExport } from '@/components/AdminOperationsPanels';
+import { PayoutConfigPanel } from '@/components/AdminPayoutPanels';
 import { useState } from 'react';
 import {
   View,
@@ -275,6 +276,7 @@ export default function SettingsScreen() {
 
         {activeTab === 'config' && (
           <View className="p-4">
+            <PayoutConfigPanel />
             {/* Stage Definitions */}
             <View className="bg-slate-800 rounded-xl p-4 mb-4">
               <View className="flex-row items-center justify-between mb-4">

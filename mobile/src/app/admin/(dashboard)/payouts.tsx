@@ -1,4 +1,5 @@
 import { FinanceUnavailable, PayoutReviewList } from '@/components/AdminOperationsPanels';
+import { ReferralPanel } from '@/components/AdminPayoutPanels';
 import { useState, useMemo } from 'react';
 import { View, Text, ScrollView, Pressable, Modal, TextInput } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
@@ -108,6 +109,7 @@ export default function PayoutsScreen() {
     <ScrollView keyboardShouldPersistTaps="handled" className="flex-1 bg-slate-900" showsVerticalScrollIndicator={false}>
       <View className="p-4">
 <PayoutReviewList/>
+<ReferralPanel/>
 <FinanceUnavailable/>
         {/* Header */}
         <Animated.View entering={FadeInDown.delay(50).springify()}>
