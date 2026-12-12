@@ -1,4 +1,124 @@
-# HANDOFF — Customer Home: "Invite a friend" removed (26 Nov 2026) — CURRENT STATE
+# HANDOFF — Payout rules, TDS, finance fields, referral bonus and form fixes (13 Dec 2026) — CURRENT STATE
+
+- **Branch:** `feature/payout-updates-20261211`, worktree `.payout-updates`, based on `origin/main` `96ad348` (PR #12 merge).
+- **Local commits only:** `98995f9` (backend + shared rules), `c9b93f6` (admin UI), `38dc0c8` (form fixes), then this docs commit. **Not pushed. No PR, merge, deploy, restart or AWS/production access.**
+- Dependencies were installed with the tracked frozen installer (`deployment/requirements/install_dependencies.py`). Lockfiles are byte-identical and no `node_modules` is tracked.
+
+### What was built
+- **Shared rules** (`backend/src/lib/payout-rules.ts`, a byte-identical copy in `mobile/src/lib/`): pure functions, integer paise, basis points, half-up rounding to 1 paisa.
+  - Fixed payouts: Bank ₹250, Home ₹300, Personal and Business ₹1,500 each. The customer amount is the entered amount minus the fixed payout (PDF wording).
+  - Rate payouts: Insta 2% − 0.40%; Health 15% − 5%; Motor slabs (≤15 → 5, ≤20 → 7, ≤30 → 8, >30 → 10).
+  - Vehicle Loan: New 0.4% / Used 1% of the disbursed amount. The condition comes from the application.
+  - Life Insurance: partner share 20% of the commission received; admin deduction 0%.
+  - Credit Cards: entered manually.
+  - TDS: 2%, or 20% without a PAN on file. No TDS until the payee's financial-year total (1 Apr–31 Mar, IST) passes ₹20,000. Then whole-year catch-up, capped at the current payout; any balance is withheld from the next payout.
+  - Referral cap check.
+- **Rates are admin-editable:** stored in `admin_payout_config`, versioned and audited (`payout_config_update`). Saved payouts keep the rates they were calculated with.
+- **Payout entry, all 10 products:** the client sends the inputs and the server recalculates the amounts.
+  - Insurance pays only a referring partner (`payeePhone`, required, must differ from the policyholder's number).
+  - Loans and cards pay the applicant unless a partner number is entered.
+  - Dual approval (Executive + Manager) is unchanged and applies to the Customer Payout only.
+- **Binding TDS:** computed at final approval, in the same transaction that writes the `payout_tds_ledger` row.
+  - A manual TDS override is stored in the ledger with `tds_manual = 1`.
+  - Rows whose approvals become invalid are reversed: `superseded` or `approval_no_longer_valid`.
+  - The TDS shown at entry is only a preview.
+- **Finance fields** (beside the payout, no dual approval, admin/ops only, audited as `payout_finance_update`):
+  - Commission received: entered by admin.
+  - Paisa-Mart revenue = commission − partner payout, before TDS.
+  - Net payable = payout − TDS.
+  - Each field is auto-filled and admin-editable. "Use auto" returns a field to its automatic value. Null shows "Not entered", never 0.
+- **Referral bonus:**
+  - An admin records the link (`referral_links`).
+  - A ₹500 bonus (`referral_bonuses`) can be created on the referee's first Disbursed loan or Card Activation; insurance does not qualify.
+  - Executive + Manager approval; the bonus counts toward the referrer's TDS ledger.
+  - Cap: 50 per referrer per financial year (editable).
+  - Approved bonuses appear in the referrer's "My eligible payouts" as "Referral bonus".
+- **PAN:** only its status (on file / missing) is read, from `user_profiles` over a read-only connection. The PAN value is never returned, logged or audited (tested).
+- **Admin UI** (`mobile/src/components/AdminPayoutPanels.tsx`):
+  - Payout editor with a live preview, plus the finance panel.
+  - Settings → Config: payout rates, editable by admin only.
+  - Payouts tab: referral panel.
+  - Home Loan pipeline: the Payout box after Rejected opens a Payout list.
+- **Customer:** "My eligible payouts" shows the payout rate for rate-based payouts and labels referral bonuses.
+- **Form fixes:**
+  - DOB picker: inline year and month lists in the one calendar modal. The nested `ModalDropdown` modals were the cause of the picker not opening.
+  - A shared 30-second timeout for the Vehicle, Business, Life and service clients, so a hung request releases the submit lock.
+  - Vehicle, Business, Personal and Home forms: an error summary next to Submit, and a scroll to the first invalid field.
+  - Success toast with the exact text "Details submitted successfully. We will contact you shortly."
+- **Database:** additive only (`CREATE TABLE IF NOT EXISTS`: `admin_payout_config`, `payout_tds_ledger`, `referral_links`, `referral_bonuses`). Existing payout records load unchanged and show finance fields as "Not entered" (tested).
+
+### Files changed (vs `96ad348`, 30 files)
+- **Backend:**
+  - `backend/src/lib/admin-operations.ts`
+  - `backend/src/routes/admin-operations.ts`
+  - new `backend/src/lib/payout-rules.ts`
+  - new `backend/src/lib/payee-pan.ts`
+- **Mobile admin:**
+  - new `mobile/src/components/AdminPayoutPanels.tsx`
+  - `mobile/src/components/AdminOperationsPanels.tsx` (re-exports `PayoutEntry`)
+  - `mobile/src/lib/admin-store.ts` (types only)
+  - `mobile/src/app/admin/(dashboard)/home-loans.tsx`
+  - `mobile/src/app/admin/(dashboard)/payouts.tsx`
+  - `mobile/src/app/admin/(dashboard)/settings.tsx`
+- **Mobile customer:**
+  - `mobile/src/app/customer-payouts.tsx`
+  - `mobile/src/lib/customer-payout-api.ts`
+  - new `mobile/src/lib/payout-rules.ts`
+- **Form fixes:**
+  - `mobile/src/components/BirthDatePicker.tsx`
+  - `mobile/src/components/ApplicationSaved.tsx`
+  - new `mobile/src/components/FormErrorSummary.tsx`
+  - new `mobile/src/lib/request-timeout.ts`
+  - new `mobile/src/lib/submission-feedback.ts`
+  - `mobile/src/lib/{vehicle-loan,business-loan,life-insurance,service-application}-api.ts`
+  - `mobile/src/app/{vehicle,business,personal,home}-loans-details.tsx`
+- **Tests:**
+  - new `scripts/payout-rules.test.ts`
+  - new `backend/src/routes/payout-finance.test.ts`
+  - new `scripts/submission-timeout.test.ts`
+  - new `scripts/form-fixes.test.ts`
+- **Untouched:** Home/Products/Learn/Earnings/Profile tabs, wallet/BBPS, travel, auth, onboarding (`basic-info.tsx`), `incentive-store.ts`, `product-catalog.ts`, `payout-structure.tsx`, `backend/public`, `deployment/`, `PAYOUT_CALCULATIONS_ENABLED`, lockfiles and `package.json` files.
+
+### Checks (baseline `96ad348` → after `38dc0c8`)
+| Check | Before | After |
+|---|---|---|
+| Mobile `tsc --noEmit` (5.9.3) | 0 errors | 0 errors |
+| Mobile lint (`expo lint`) | 128 problems (1 error, 127 warnings) | 122 problems (same 1 pre-existing error in `personal-loan-application-status.tsx`, 121 warnings). No new warnings; 6 removed |
+| Backend focused `tsc` (5.8.3, runtime sources) | 5 errors | same 5 pre-existing errors (`index.ts` `HeadersInit`, `auth.ts` ×2, `kyc.ts` ×2) |
+| `bun test` (each file separately) | 29 files, 148 pass / 0 fail | 33 files, 182 pass / 0 fail |
+
+**Required cases covered:**
+- Motor at 15.00 / 15.01 / 20.00 / 20.01 / 30.00 / 30.01.
+- TDS: 19,999 → 0; 20,000 → 0; 20,001 → 400.02 with PAN or 4,000.20 without PAN. Cumulative cases, ordering, a manual override in the ledger, and reversal after an edit are also covered.
+- Life: commission 25,000 → partner 5,000, Paisa-Mart revenue 20,000.
+- Vehicle on 1,00,000: 400 (New) / 1,000 (Used).
+- Referral: the 50th bonus is allowed and the 51st refused; insurance excluded; dual approval.
+- Legacy records load as "Not entered".
+- PAN never leaks.
+
+### Deviations and notes
+- One rules-test expectation was corrected. Without a PAN, the 20% catch-up on a ₹1,001 payout is capped at ₹1,001, and the balance is withheld from the next payout. The rule is unchanged; the original expectation ignored the cap.
+- Added: if a payout is edited below an earlier manual TDS amount, the manual TDS is dropped and the automatic value is used.
+- The eligibility error now names each product's milestone (Disbursed, Account Activation, Card Activation or Policy Issued).
+- `ApplicationSaved` now shows the exact success sentence (with the product and reference below it) and fires the toast. On native, the toast may sit behind the dialog, so the dialog text carries the same message.
+- Approved referral bonuses are included in the referrer's approved-payout total on Home and Earnings, because they share the same list. Those screens were not edited.
+- `service-application-api.ts`: its imports were moved to the top of the file (a lint fix; no behaviour change).
+
+### Open items
+- **Tax review by the CA:** the TDS section and rates, the whole-year catch-up, and insurance paying the partner only (s.41).
+- **Not run:** a native Android/iOS device check of the DOB picker, scroll-to-error and toast; a web UI walk-through of the new admin panels.
+- Finance, rates and referrals use the SQLite path (production is EC2 + SQLite). The Postgres path returns 503, as payouts already did.
+- Referral links are entered by admins; the onboarding referral code is still not sent to the server.
+- B4 (copy change) was dropped by the owner. A stale "Refer & Earn ₹500" string remains only in tracked build artifacts (`backend/public`, `deployment/approved-web.tar.gz`), which are untouched.
+
+### Next action
+1. **The user authorizes a push and a PR. This is not authorized yet.** Then: `git push -u origin feature/payout-updates-20261211` and open https://github.com/vibecoding2024-bot/paisa-mart/compare/main...feature/payout-updates-20261211?expand=1 (`gh` is not installed).
+2. Review checks; merge only with explicit authorization.
+3. Build a uniquely named release and deploy it separately, under authorization, with the guarded toolkit (backup first; the backend restart is needed for the new tables and routes). Then verify the admin and customer UI live.
+
+---
+
+# HANDOFF — Customer Home: "Invite a friend" removed (26 Nov 2026) — previous state
 
 **Source:** `customer_portal_home_section.pdf` (page 1: instructions; page 2: promotional image). Only this change is in scope.
 
