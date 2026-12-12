@@ -33,6 +33,7 @@
   - Executive + Manager approval; the bonus counts toward the referrer's TDS ledger.
   - Cap: 50 per referrer per financial year (editable).
   - Approved bonuses appear in the referrer's "My eligible payouts" as "Referral bonus".
+  - Referral bonuses are excluded from the Home and Earnings totals and the Earnings list (owner decision, 13 Dec 2026). `useApprovedPayouts()` filters them out by default; only "My eligible payouts" opts in with `{ includeReferralBonuses: true }`.
 - **PAN:** only its status (on file / missing) is read, from `user_profiles` over a read-only connection. The PAN value is never returned, logged or audited (tested).
 - **Admin UI** (`mobile/src/components/AdminPayoutPanels.tsx`):
   - Payout editor with a live preview, plus the finance panel.
@@ -47,7 +48,7 @@
   - Success toast with the exact text "Details submitted successfully. We will contact you shortly."
 - **Database:** additive only (`CREATE TABLE IF NOT EXISTS`: `admin_payout_config`, `payout_tds_ledger`, `referral_links`, `referral_bonuses`). Existing payout records load unchanged and show finance fields as "Not entered" (tested).
 
-### Files changed (vs `96ad348`, 30 files)
+### Files changed (vs `96ad348`, 33 files including HANDOFF.md)
 - **Backend:**
   - `backend/src/lib/admin-operations.ts`
   - `backend/src/routes/admin-operations.ts`
@@ -63,6 +64,7 @@
 - **Mobile customer:**
   - `mobile/src/app/customer-payouts.tsx`
   - `mobile/src/lib/customer-payout-api.ts`
+  - new `mobile/src/lib/customer-payout-filter.ts`
   - new `mobile/src/lib/payout-rules.ts`
 - **Form fixes:**
   - `mobile/src/components/BirthDatePicker.tsx`
@@ -77,15 +79,17 @@
   - new `backend/src/routes/payout-finance.test.ts`
   - new `scripts/submission-timeout.test.ts`
   - new `scripts/form-fixes.test.ts`
+  - new `scripts/referral-totals.test.ts`
+  - `scripts/customer-private-query.test.ts` (one assertion updated to the opt-in call)
 - **Untouched:** Home/Products/Learn/Earnings/Profile tabs, wallet/BBPS, travel, auth, onboarding (`basic-info.tsx`), `incentive-store.ts`, `product-catalog.ts`, `payout-structure.tsx`, `backend/public`, `deployment/`, `PAYOUT_CALCULATIONS_ENABLED`, lockfiles and `package.json` files.
 
-### Checks (baseline `96ad348` → after `38dc0c8`)
+### Checks (baseline `96ad348` → after the referral-totals commit)
 | Check | Before | After |
 |---|---|---|
 | Mobile `tsc --noEmit` (5.9.3) | 0 errors | 0 errors |
 | Mobile lint (`expo lint`) | 128 problems (1 error, 127 warnings) | 122 problems (same 1 pre-existing error in `personal-loan-application-status.tsx`, 121 warnings). No new warnings; 6 removed |
 | Backend focused `tsc` (5.8.3, runtime sources) | 5 errors | same 5 pre-existing errors (`index.ts` `HeadersInit`, `auth.ts` ×2, `kyc.ts` ×2) |
-| `bun test` (each file separately) | 29 files, 148 pass / 0 fail | 33 files, 182 pass / 0 fail |
+| `bun test` (each file separately) | 29 files, 148 pass / 0 fail | 34 files, 184 pass / 0 fail |
 
 **Required cases covered:**
 - Motor at 15.00 / 15.01 / 20.00 / 20.01 / 30.00 / 30.01.
@@ -101,18 +105,18 @@
 - Added: if a payout is edited below an earlier manual TDS amount, the manual TDS is dropped and the automatic value is used.
 - The eligibility error now names each product's milestone (Disbursed, Account Activation, Card Activation or Policy Issued).
 - `ApplicationSaved` now shows the exact success sentence (with the product and reference below it) and fires the toast. On native, the toast may sit behind the dialog, so the dialog text carries the same message.
-- Approved referral bonuses are included in the referrer's approved-payout total on Home and Earnings, because they share the same list. Those screens were not edited.
+- Referral bonuses are excluded from Home and Earnings through the shared hook's default filter. Those screens' files were not edited.
 - `service-application-api.ts`: its imports were moved to the top of the file (a lint fix; no behaviour change).
 
 ### Open items
 - **Tax review by the CA:** the TDS section and rates, the whole-year catch-up, and insurance paying the partner only (s.41).
-- **Not run:** a native Android/iOS device check of the DOB picker, scroll-to-error and toast; a web UI walk-through of the new admin panels.
+- **Owner walkthrough pending:** the owner will walk through the app locally before the push. **Not run:** a native Android/iOS device check of the DOB picker, scroll-to-error and toast; a web UI walk-through of the new admin panels.
 - Finance, rates and referrals use the SQLite path (production is EC2 + SQLite). The Postgres path returns 503, as payouts already did.
 - Referral links are entered by admins; the onboarding referral code is still not sent to the server.
 - B4 (copy change) was dropped by the owner. A stale "Refer & Earn ₹500" string remains only in tracked build artifacts (`backend/public`, `deployment/approved-web.tar.gz`), which are untouched.
 
 ### Next action
-1. **The user authorizes a push and a PR. This is not authorized yet.** Then: `git push -u origin feature/payout-updates-20261211` and open https://github.com/vibecoding2024-bot/paisa-mart/compare/main...feature/payout-updates-20261211?expand=1 (`gh` is not installed).
+1. **After the owner's local walkthrough, push and open the PR (authorized only once the walkthrough is done).** Then: `git push -u origin feature/payout-updates-20261211` and open https://github.com/vibecoding2024-bot/paisa-mart/compare/main...feature/payout-updates-20261211?expand=1 (`gh` is not installed).
 2. Review checks; merge only with explicit authorization.
 3. Build a uniquely named release and deploy it separately, under authorization, with the guarded toolkit (backup first; the backend restart is needed for the new tables and routes). Then verify the admin and customer UI live.
 

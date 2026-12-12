@@ -7,8 +7,8 @@ export default function CustomerPayouts() {
   const router = useRouter();
   // Render only a successful current response; stale/error data is never shown.
   const signedIn = !!useUserProfileStore(s => s.profile?.phoneNumber);
-  // Same customer-scoped cache as Home and Earnings (see useApprovedPayouts).
-  const query = useApprovedPayouts();
+  // Same customer-scoped cache as Home and Earnings (see useApprovedPayouts); only this screen lists referral bonuses.
+  const query = useApprovedPayouts({ includeReferralBonuses: true });
   return <Page>
     <Stack.Screen options={{ headerShown: false }} />
     <Pressable onPress={() => router.back()} style={{ paddingVertical: 16 }}><Text style={{ color: palette.blue }}>← Back</Text></Pressable>

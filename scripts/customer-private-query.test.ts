@@ -72,6 +72,6 @@ test("approved payouts (Home, Earnings, My eligible payouts) never resolve into 
   expect(hook).toContain('...CUSTOMER_PRIVATE_QUERY');
   expect(hook).not.toContain("queryKey: ['my-approved-payouts']");
   const screen = readFileSync(new URL('../mobile/src/app/customer-payouts.tsx', import.meta.url), 'utf8');
-  expect(screen).toContain('useApprovedPayouts()');
+  expect(screen).toContain('useApprovedPayouts({ includeReferralBonuses: true })');
   expect(screen).not.toContain('useQuery(');
 });
