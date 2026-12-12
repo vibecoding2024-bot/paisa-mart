@@ -1,3 +1,4 @@
+import { FormErrorSummary, useErrorScroll } from '@/components/FormErrorSummary';
 import ApplicationSaved from '@/components/ApplicationSaved';
 import { useState, useRef } from 'react';
 import {
@@ -165,6 +166,7 @@ export default function VehicleLoansDetailsScreen() {
   const [loanAmount, setLoanAmount] = useState('');
   const [existingEmi, setExistingEmi] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const { scrollRef, topRef, fieldRef, scrollToFirstError } = useErrorScroll();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [savedReference, setSavedReference] = useState<string | null>(null);
@@ -189,6 +191,7 @@ export default function VehicleLoansDetailsScreen() {
     if (!loanAmount || Number(loanAmount) <= 0) newErrors.loanAmount = 'Please enter loan amount required';
     if (existingEmi === '') newErrors.existingEmi = 'Please enter existing EMI (enter 0 if none)';
     setErrors(newErrors);
+    if (Object.keys(newErrors).length) scrollToFirstError(newErrors);
     return Object.keys(newErrors).length === 0;
   };
 
@@ -274,13 +277,17 @@ export default function VehicleLoansDetailsScreen() {
           keyboardVerticalOffset={0}
         >
           <ScrollView
+            ref={scrollRef}
             style={{ flex: 1 }}
             contentContainerStyle={{ padding: 16, paddingBottom: 32 }}
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
           >
+            <View ref={topRef} collapsable={false} />
             <Animated.View entering={FadeInDown.delay(50).springify()}>
-              <ModalDropdown label="Vehicle Condition" value={vehicleCondition} options={['New Vehicle', 'Used Vehicle']} onSelect={value => setVehicleCondition(value as 'New Vehicle' | 'Used Vehicle')} error={errors.vehicleCondition} placeholder="Select new or used vehicle" />
+              <View ref={fieldRef('vehicleCondition')} collapsable={false} />
+              <ModalDropdown label="Vehicle Condition" value={vehicleCondition} options={['New Vehicle', 'Used Vehicle']} onSelect={value => { setVehicleCondition(value as 'New Vehicle' | 'Used Vehicle'); setErrors((e) => ({ ...e, vehicleCondition: '' })); }} error={errors.vehicleCondition} placeholder="Select new or used vehicle" />
+              <View ref={fieldRef('vehicleType')} collapsable={false} />
               <VehicleDropdown
                 value={vehicleType}
                 onSelect={(type) => {
@@ -293,6 +300,7 @@ export default function VehicleLoansDetailsScreen() {
 
             {vehicleType ? (
               <Animated.View entering={FadeInDown.delay(90).springify()}>
+                <View ref={fieldRef('fullName')} collapsable={false} />
                 <Field
                   label="Full Name"
                   placeholder="Enter full name"
@@ -303,6 +311,7 @@ export default function VehicleLoansDetailsScreen() {
                   }}
                   error={errors.fullName}
                 />
+                <View ref={fieldRef('mobileNumber')} collapsable={false} />
                 <Field
                   label="Mobile Number"
                   placeholder="Enter 10-digit mobile number"
@@ -314,6 +323,7 @@ export default function VehicleLoansDetailsScreen() {
                   }}
                   error={errors.mobileNumber}
                 />
+                <View ref={fieldRef('cibil')} collapsable={false} />
                 <Field
                   label="CIBIL Score"
                   placeholder="Enter CIBIL score"
@@ -325,6 +335,7 @@ export default function VehicleLoansDetailsScreen() {
                   }}
                   error={errors.cibil}
                 />
+                <View ref={fieldRef('occupation')} collapsable={false} />
                 <Field
                   label="Occupation"
                   placeholder="Enter occupation"
@@ -335,6 +346,7 @@ export default function VehicleLoansDetailsScreen() {
                   }}
                   error={errors.occupation}
                 />
+                <View ref={fieldRef('dateOfBirth')} collapsable={false} />
                 <BirthDatePicker
                   value={dateOfBirth}
                   onChange={(val) => {
@@ -343,6 +355,7 @@ export default function VehicleLoansDetailsScreen() {
                   }}
                   error={errors.dateOfBirth}
                 />
+                <View ref={fieldRef('city')} collapsable={false} />
                 <Field
                   label="City"
                   placeholder="Enter city"
@@ -353,11 +366,13 @@ export default function VehicleLoansDetailsScreen() {
                   }}
                   error={errors.city}
                 />
+                <View ref={fieldRef('state')} collapsable={false} />
                 <StateDropdown
                   value={state}
                   onSelect={(val) => { setState(val); setErrors((e) => ({ ...e, state: '' })); }}
                   error={errors.state}
                 />
+                <View ref={fieldRef('monthlyIncome')} collapsable={false} />
                 <Field
                   label="Monthly Income"
                   placeholder="Enter monthly income"
@@ -370,6 +385,7 @@ export default function VehicleLoansDetailsScreen() {
                   }}
                   error={errors.monthlyIncome}
                 />
+                <View ref={fieldRef('loanAmount')} collapsable={false} />
                 <Field
                   label="Loan Amount Required"
                   placeholder="Enter loan amount required"
@@ -382,6 +398,7 @@ export default function VehicleLoansDetailsScreen() {
                   }}
                   error={errors.loanAmount}
                 />
+                <View ref={fieldRef('existingEmi')} collapsable={false} />
                 <Field
                   label="Existing EMI"
                   placeholder="Enter existing EMI"
@@ -414,6 +431,7 @@ export default function VehicleLoansDetailsScreen() {
               borderTopColor: '#F3F4F6',
             }}
           >
+            <FormErrorSummary errors={errors} />
             <Pressable
               onPress={handleSubmit}
               disabled={isSubmitting || !vehicleType}
