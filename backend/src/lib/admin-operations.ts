@@ -2,6 +2,13 @@ import { Database } from "bun:sqlite";
 import type { AuthClaims } from "./auth-token";
 import { isReviewPhone, REVIEW_ACCOUNT_REFUSAL } from "./review-account";
 import { SERVICE_SOURCES, initializeServiceApplications } from './service-application-store';
+import {
+  DEFAULT_PAYOUT_CONFIG, PAYOUT_MILESTONE, PayoutRuleError, REFERRAL_QUALIFYING, calculatePayout, calculateTds, financialYear,
+  formatBps, formatPaise, isInsuranceProduct, isPayoutProduct, normalizePayeePhone, paisamartRevenuePaise, parseRupees,
+  parseSignedRupees, phoneKey, referralCapAllows, validatePayoutConfig,
+  type PayoutCalculation, type PayoutCalculationInput, type PayoutConfig,
+} from './payout-rules';
+import { panStatuses, type PanStatus } from './payee-pan';
 
 export type Role = "admin" | "ops" | "viewer" | "executive" | "manager";
 export type Actor = { id: string; email: string; role: Role };
@@ -77,6 +84,12 @@ export async function migrate() {
         `CREATE TABLE IF NOT EXISTS admin_records (id TEXT PRIMARY KEY, kind TEXT NOT NULL, version INTEGER NOT NULL, payload TEXT NOT NULL)`,
         `CREATE TABLE IF NOT EXISTS admin_commission_rules (id TEXT PRIMARY KEY, provider TEXT NOT NULL, product TEXT NOT NULL, effective_from TEXT NOT NULL, effective_to TEXT, terms TEXT NOT NULL, approved_by TEXT, version INTEGER NOT NULL DEFAULT 0)`,
         `CREATE TABLE IF NOT EXISTS admin_finance_ledger (id TEXT PRIMARY KEY, application_id TEXT NOT NULL, rule_id TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('estimated','earned','approved','payable','paid','reversed','disputed')), amount_minor BIGINT NOT NULL, currency TEXT NOT NULL, reason TEXT NOT NULL, actor TEXT NOT NULL, approved_by TEXT, idempotency_key TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL)`,
+        // Additive (December 2026): admin-editable payout rates, per-payee TDS ledger and referral bonuses.
+        `CREATE TABLE IF NOT EXISTS admin_payout_config (key TEXT PRIMARY KEY, version INTEGER NOT NULL DEFAULT 0, payload TEXT NOT NULL DEFAULT '{}', updated_by TEXT, updated_at TEXT)`,
+        `CREATE TABLE IF NOT EXISTS payout_tds_ledger (id TEXT PRIMARY KEY, payee_phone TEXT NOT NULL, fy TEXT NOT NULL, entity_id TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'payout', revision INTEGER NOT NULL, approval_key TEXT NOT NULL, gross_paise BIGINT NOT NULL, tds_paise BIGINT NOT NULL, rate_bps INTEGER NOT NULL, pan_status TEXT NOT NULL, tds_manual INTEGER NOT NULL DEFAULT 0, approved_at TEXT NOT NULL, reversed_at TEXT, reversal_reason TEXT)`,
+        `CREATE INDEX IF NOT EXISTS payout_tds_ledger_payee_fy ON payout_tds_ledger (payee_phone, fy)`,
+        `CREATE TABLE IF NOT EXISTS referral_links (referee_phone TEXT PRIMARY KEY, referrer_phone TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL)`,
+        `CREATE TABLE IF NOT EXISTS referral_bonuses (id TEXT PRIMARY KEY, referrer_phone TEXT NOT NULL, referee_phone TEXT NOT NULL UNIQUE, application_id TEXT NOT NULL, fy TEXT NOT NULL, amount_paise BIGINT NOT NULL DEFAULT 50000, version INTEGER NOT NULL DEFAULT 0, payload TEXT NOT NULL DEFAULT '{}', created_by TEXT NOT NULL, created_at TEXT NOT NULL)`,
       ])
         await query(ddl);
     })().catch((e) => {
@@ -299,6 +312,7 @@ export async function applications(actor: Actor) {
   await migrate();
   await initializeServiceApplications();
   const rows: any[] = [];
+  const financeRows: { row: any; op: any; payee: string }[] = [];
   const availability: Record<string, string> = {};
   const metadata = new Map(
     (await query("SELECT * FROM admin_operations")).map((r) => [
@@ -449,7 +463,13 @@ export async function applications(actor: Actor) {
         version: op.version ?? 0,
         extraDetails,
       });
+      if (actor.role !== "viewer")
+        financeRows.push({ row: rows[rows.length - 1], op, payee: payeeOf(source.kind, op.payout, phone) });
     }
+  }
+  if (financeRows.length) {
+    const context = await financeContext(financeRows.map((f) => f.payee), metadata);
+    for (const f of financeRows) f.row.finance = financeView(f.op, f.payee, f.row.payout, context);
   }
   // Source-qualified IDs retain legacy and current records; never guess duplicates from a phone number.
   return {
@@ -801,14 +821,53 @@ export function localDirectory(
 
 
 export type PayoutApprovalRole = 'executive' | 'manager';
+export type PayoutApprovals = Partial<Record<PayoutApprovalRole, { actorId: string; email: string; at: string; revision: number }>>;
+/** Calculation stored with a payout: the rule result plus the inputs and rate version used (later rate edits never change it). */
+export type StoredCalculation = PayoutCalculation & { inputs: PayoutCalculationInput; configVersion: number };
 export type EligiblePayout = {
   customerAmount: string; paisamartAmount: string; currency: 'INR'; revision: number;
   editedBy: string; editedAt: string; homeVersion: number;
-  approvals: Partial<Record<PayoutApprovalRole, { actorId: string; email: string; at: string; revision: number }>>;
+  approvals: PayoutApprovals;
+  /** Referring partner who receives the payout (required for insurance). Absent: the applicant (loans and cards only). */
+  payeePhone?: string;
+  calculation?: StoredCalculation;
+};
+/** Finance fields kept beside (not inside) the payout, so editing them never touches payout approvals. */
+export type PayoutFinance = {
+  commissionReceived?: string | null;
+  paisamartRevenue?: string; paisamartRevenueManual?: boolean;
+  tdsAmount?: string; tdsManual?: boolean;
+  netPayable?: string; netPayableManual?: boolean;
+  tdsBound?: { ledgerId: string; approvalKey: string; fy: string; rateBps: number; panStatus: PanStatus; autoTdsPaise: number; fyTotalPaise: number; at: string };
+  editedBy?: string; editedAt?: string;
 };
 export function payoutEligible(product: string, stage: string | undefined): boolean {
-  return product === 'bank-accounts' ? stage === 'approved'
-    : ['home-loans', 'business-loans', 'personal-loans', 'vehicle-loans'].includes(product) && stage === 'disbursed';
+  return isPayoutProduct(product) && stage === PAYOUT_MILESTONE[product];
+}
+function rule<T>(fn: () => T): T {
+  try {
+    return fn();
+  } catch (error) {
+    if (error instanceof PayoutRuleError) throw new OperationsError(error.message);
+    throw error;
+  }
+}
+/** Who receives a payout: the recorded partner, else the applicant. Insurance never pays the policyholder. */
+function payeeOf(product: string, payout: EligiblePayout | undefined | null, applicantPhone: string): string {
+  return payout?.payeePhone ?? (isInsuranceProduct(product) ? '' : phoneKey(applicantPhone));
+}
+function approvalKey(approvals: PayoutApprovals | undefined): string {
+  const e = approvals?.executive, m = approvals?.manager;
+  return e && m ? `${e.actorId}@${e.at}|${m.actorId}@${m.at}` : '';
+}
+async function validPair(approvals: PayoutApprovals | undefined, revision: number, tx?: any): Promise<boolean> {
+  const e = approvals?.executive, m = approvals?.manager;
+  if (!e || !m || e.actorId === m.actorId || e.revision !== revision || m.revision !== revision) return false;
+  for (const [role, approval] of [['executive', e], ['manager', m]] as const) {
+    const staff = (await query('SELECT role,active FROM admin_staff WHERE id=?', [approval.actorId], tx))[0];
+    if (!staff?.active || staff.role !== role) return false;
+  }
+  return true;
 }
 export function currencyAmount(value: string): string {
   if (typeof value !== 'string' || !/^(0|[1-9]\d{0,11})(\.\d{1,2})?$/.test(value))
@@ -828,23 +887,67 @@ async function payoutContext(id: string, tx?: any) {
     ? (await query('SELECT * FROM home_loan_workflow WHERE lead_id=?', [sourceId], tx))[0] : null;
   const stage = source.kind === 'home-loans' ? homeMap[home?.stage ?? 'new'] : current.stage;
   const owner = String(lead.phone_number ?? lead.phoneNumber ?? parse(lead.payload).phoneNumber ?? '');
-  return { source, lead, current, version: row?.version ?? 0, homeVersion: home?.version ?? 0, eligible: payoutEligible(source.kind, stage), testAccount: isReviewPhone(owner) };
+  const vehicleCondition = String(lead.vehicleCondition ?? lead.vehicle_condition ?? parse(lead.payload).vehicleCondition ?? '');
+  return { source, lead, current, version: row?.version ?? 0, homeVersion: home?.version ?? 0, eligible: payoutEligible(source.kind, stage), testAccount: isReviewPhone(owner), applicant: phoneKey(owner), vehicleCondition };
 }
-export async function updatePayout(id: string, input: { version: number; homeVersion?: number; customerAmount: string; paisamartAmount: string }, actor: Actor) {
+export type PayoutUpdate = {
+  version: number; homeVersion?: number;
+  /** Manual entry (Credit Cards, legacy clients): both amounts. */
+  customerAmount?: string; paisamartAmount?: string;
+  /** Rule-based entry: the server recomputes both amounts from these inputs and the current rates. */
+  calculation?: PayoutCalculationInput;
+  payeePhone?: string;
+};
+export async function updatePayout(id: string, input: PayoutUpdate, actor: Actor) {
   if (!['admin', 'ops'].includes(actor.role)) throw new OperationsError('Only admin and operations staff may edit payout amounts', 403);
   if (url) throw new OperationsError('Payout entry requires the configured SQLite deployment', 503);
   await migrate();
-  const customerAmount = currencyAmount(input.customerAmount), paisamartAmount = currencyAmount(input.paisamartAmount);
+  const manualAmounts = input.customerAmount !== undefined || input.paisamartAmount !== undefined;
+  if (input.calculation && manualAmounts) throw new OperationsError('Send either the calculation inputs or both manual amounts, not both');
+  if (!input.calculation && (input.customerAmount === undefined || input.paisamartAmount === undefined)) throw new OperationsError('Enter both payout amounts or the calculation inputs');
+  const manual = input.calculation ? null : { customerAmount: currencyAmount(input.customerAmount!), paisamartAmount: currencyAmount(input.paisamartAmount!) };
+  const payeePhone = input.payeePhone ? normalizePayeePhone(input.payeePhone) : null;
+  if (input.payeePhone && !payeePhone) throw new OperationsError('Enter a valid 10-digit partner mobile number');
   return transaction(async tx => {
     const context = await payoutContext(id, tx);
     if (context.source.kind === 'home-loans' && input.homeVersion !== context.homeVersion) throw new OperationsError('Home pipeline changed. Refresh and review again.', 409);
     if (context.version !== input.version) throw new OperationsError('Application changed. Refresh and reopen the payout editor.', 409);
     if (context.testAccount) throw new OperationsError('Payouts are not available for the Play review test account', 403);
-    if (!context.eligible) throw new OperationsError('Payout amounts require Disbursed or Account Activation');
+    if (!context.eligible) throw new OperationsError('Payout amounts require the product milestone (Disbursed, Account Activation, Card Activation or Policy Issued)');
+    const kind = context.source.kind;
+    if (isInsuranceProduct(kind)) {
+      // Insurance Act s.41: no rebate to the policyholder. The payee is always the referring partner.
+      if (!payeePhone) throw new OperationsError("Insurance payouts go only to the referring partner. Enter the partner's mobile number.");
+      if (payeePhone === context.applicant) throw new OperationsError("The partner's mobile number must differ from the policyholder's.");
+    }
+    let amounts = manual;
+    let calculation: StoredCalculation | undefined;
+    if (input.calculation) {
+      if (!isPayoutProduct(kind)) throw new OperationsError('This product has no payout rule');
+      const config = await payoutConfig(tx);
+      let vehicleCondition = input.calculation.vehicleCondition;
+      const recorded = context.vehicleCondition;
+      if (kind === 'vehicle-loans' && (recorded === 'New Vehicle' || recorded === 'Used Vehicle')) {
+        if (vehicleCondition && vehicleCondition !== recorded) throw new OperationsError('The vehicle condition must match the application (' + recorded + ')');
+        vehicleCondition = recorded;
+      }
+      const inputs: PayoutCalculationInput = { ...input.calculation, ...(vehicleCondition ? { vehicleCondition } : {}) };
+      const result = rule(() => calculatePayout(kind, inputs, config.rules));
+      amounts = { customerAmount: formatPaise(result.customerPaise), paisamartAmount: formatPaise(result.paisamartPaise) };
+      calculation = { ...result, inputs, configVersion: config.version };
+    }
     const previous = context.current.payout as EligiblePayout | undefined;
-    const payout: EligiblePayout = { customerAmount, paisamartAmount, currency: 'INR', revision: (previous?.revision ?? 0) + 1, editedBy: actor.id, editedAt: new Date().toISOString(), homeVersion: context.homeVersion, approvals: {} };
+    const payout: EligiblePayout = {
+      ...amounts!, currency: 'INR', revision: (previous?.revision ?? 0) + 1, editedBy: actor.id, editedAt: new Date().toISOString(),
+      homeVersion: context.homeVersion, approvals: {}, ...(payeePhone ? { payeePhone } : {}), ...(calculation ? { calculation } : {}),
+    };
+    // A new amount needs new approvals, so any TDS bound to the old approvals no longer applies (manual entries stay).
+    let finance = context.current.finance ? unbindTds(context.current.finance as PayoutFinance) : undefined;
+    // A manual TDS larger than the new payout no longer fits: fall back to the automatic value.
+    if (finance?.tdsManual && typeof finance.tdsAmount === 'string' && parseRupees(finance.tdsAmount) > parseRupees(payout.customerAmount))
+      finance = { ...finance, tdsAmount: undefined, tdsManual: false };
     await query('INSERT INTO admin_operations(id,version,payload) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version,payload=excluded.payload',
-      [id, context.version + 1, JSON.stringify({ ...context.current, payout, updatedAt: payout.editedAt })], tx);
+      [id, context.version + 1, JSON.stringify({ ...context.current, payout, ...(finance ? { finance } : {}), updatedAt: payout.editedAt })], tx);
     await audit(actor, 'payout_amount_edit', id, { before: previous ?? null, after: payout, fromVersion: context.version, toVersion: context.version + 1, approvalsInvalidated: Object.keys(previous?.approvals ?? {}) }, tx);
     return { version: context.version + 1 };
   });
@@ -868,7 +971,15 @@ export async function approvePayout(id: string, version: number, actor: Actor, h
     if (Object.values(approvals).some(a => a?.actorId === actor.id)) throw new OperationsError('Two different staff members must approve', 403);
     const approval = { actorId: actor.id, email: actor.email, at: new Date().toISOString(), revision: payout.revision };
     const next = { ...payout, homeVersion: context.homeVersion, approvals: { ...approvals, [role]: approval } };
-    await query('UPDATE admin_operations SET version=?,payload=? WHERE id=?', [version + 1, JSON.stringify({ ...context.current, payout: next, updatedAt: approval.at }), id], tx);
+    // Final approval: the binding TDS is computed here, in the same transaction that writes the ledger row,
+    // because the payee's financial-year total depends on what else has been approved meanwhile.
+    let finance = context.current.finance as PayoutFinance | undefined;
+    if (await validPair(next.approvals, next.revision, tx))
+      finance = await bindTds({
+        entityId: id, kind: 'payout', payee: payeeOf(context.source.kind, next, context.applicant), payoutPaise: parseRupees(next.customerAmount),
+        revision: next.revision, approvalKey: approvalKey(next.approvals), at: approval.at, finance, tx,
+      });
+    await query('UPDATE admin_operations SET version=?,payload=? WHERE id=?', [version + 1, JSON.stringify({ ...context.current, payout: next, ...(finance ? { finance } : {}), updatedAt: approval.at }), id], tx);
     await audit(actor, 'payout_approval', id, { role, revision: payout.revision, customerAmount: payout.customerAmount, paisamartAmount: payout.paisamartAmount, fromVersion: version, toVersion: version + 1 }, tx);
     return { version: version + 1 };
   });
@@ -888,20 +999,277 @@ async function customerPayout(context: Awaited<ReturnType<typeof payoutContext>>
 export async function customerEligiblePayouts(phone: string) {
   await migrate();
   if (url) throw new OperationsError('Payout details require the configured SQLite deployment', 503);
-  const result: { referenceNumber: string; productType: string; customerAmount: string; currency: string }[] = [];
+  const result: { referenceNumber: string; productType: string; customerAmount: string; currency: string; customerRatePercent?: string }[] = [];
   if (isReviewPhone(phone)) return result; // the Play review account never has payouts
-  for (const source of sources.filter(s => ['home-loans', 'business-loans', 'personal-loans', 'vehicle-loans', 'bank-accounts'].includes(s.kind))) {
+  const me = phoneKey(phone);
+  const metadata = new Map((await query('SELECT id,payload FROM admin_operations')).map(r => [r.id, parse(r.payload)]));
+  for (const source of sources.filter(s => isPayoutProduct(s.kind))) {
     if (!await exists(source.table)) continue;
     for (const lead of await query('SELECT * FROM ' + source.table)) {
       const payload = parse(lead.payload);
       const owner = String(lead.phone_number ?? lead.phoneNumber ?? payload.phoneNumber ?? '');
-      if (owner !== phone && owner !== '+91' + phone) continue;
       const referenceNumber = source.prefix + '-' + lead.id;
+      const payout = metadata.get(referenceNumber)?.payout as EligiblePayout | undefined;
+      // The payee is the recorded partner; otherwise the applicant (loans and cards). Insurance never pays the policyholder.
+      if (!me || payeeOf(source.kind, payout, owner) !== me) continue;
       const visible = await customerPayout(await payoutContext(referenceNumber));
-      if (visible) result.push({ referenceNumber, productType: source.kind, ...visible });
+      const rate = payout?.calculation?.customerBps;
+      if (visible) result.push({ referenceNumber, productType: source.kind, ...visible, ...(typeof rate === 'number' ? { customerRatePercent: formatBps(rate) } : {}) });
     }
   }
+  for (const bonus of await query('SELECT * FROM referral_bonuses WHERE referrer_phone=? ORDER BY created_at', [me])) {
+    const p = parse(bonus.payload);
+    if (await validPair(p.approvals, p.revision))
+      result.push({ referenceNumber: 'REF-' + String(bonus.id).slice(0, 8).toUpperCase(), productType: 'referral-bonus', customerAmount: formatPaise(Number(bonus.amount_paise)), currency: 'INR' });
+  }
   return result;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Payout rates (admin-editable), TDS ledger, finance fields and referral bonuses (December 2026).
+// ---------------------------------------------------------------------------------------------
+const PAYOUT_CONFIG_KEY = 'payout-rules';
+export async function payoutConfig(tx?: any): Promise<{ rules: PayoutConfig; version: number; updatedBy: string | null; updatedAt: string | null; isDefault: boolean }> {
+  await migrate();
+  const row = (await query('SELECT * FROM admin_payout_config WHERE key=?', [PAYOUT_CONFIG_KEY], tx))[0];
+  if (!row) return { rules: structuredClone(DEFAULT_PAYOUT_CONFIG), version: 0, updatedBy: null, updatedAt: null, isDefault: true };
+  return { rules: rule(() => validatePayoutConfig(parse(row.payload))), version: Number(row.version), updatedBy: row.updated_by ?? null, updatedAt: row.updated_at ?? null, isDefault: false };
+}
+export async function savePayoutConfig(input: { version: number; rules: unknown }, actor: Actor) {
+  if (actor.role !== 'admin') throw new OperationsError('Administrator access required', 403);
+  const rules = rule(() => validatePayoutConfig(input.rules));
+  return transaction(async tx => {
+    const current = await payoutConfig(tx);
+    if (current.version !== input.version) throw new OperationsError('Payout rates changed. Refresh first.', 409);
+    const at = new Date().toISOString();
+    await query('INSERT INTO admin_payout_config(key,version,payload,updated_by,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET version=excluded.version,payload=excluded.payload,updated_by=excluded.updated_by,updated_at=excluded.updated_at',
+      [PAYOUT_CONFIG_KEY, current.version + 1, JSON.stringify(rules), actor.email, at], tx);
+    await audit(actor, 'payout_config_update', PAYOUT_CONFIG_KEY, { before: current.rules, after: rules, fromVersion: current.version, toVersion: current.version + 1 }, tx);
+    return { version: current.version + 1 };
+  });
+}
+
+type LedgerRow = { id: string; payee_phone: string; fy: string; entity_id: string; kind: string; revision: number; approval_key: string; gross_paise: number; tds_paise: number };
+/** A ledger row counts only while the approval pair it was written for is still valid (edits, stage changes and access changes end it). */
+async function ledgerEntryValid(row: LedgerRow, tx?: any): Promise<boolean> {
+  if (row.kind === 'referral') {
+    const bonus = (await query('SELECT payload FROM referral_bonuses WHERE id=?', [row.entity_id], tx))[0];
+    const p = parse(bonus?.payload);
+    return !!bonus && p.revision === Number(row.revision) && approvalKey(p.approvals) === row.approval_key && await validPair(p.approvals, p.revision, tx);
+  }
+  const context = await payoutContext(row.entity_id, tx).catch(() => null);
+  const payout = context?.current.payout as EligiblePayout | undefined;
+  if (!context || !payout || payout.revision !== Number(row.revision) || approvalKey(payout.approvals) !== row.approval_key) return false;
+  return (await customerPayout(context)) !== null;
+}
+/** Running financial-year total for one payee: only Executive + Manager approved payouts and bonuses. */
+async function payeeYearTotals(payee: string, fy: string, tx: any): Promise<{ grossPaise: number; tdsPaise: number }> {
+  let grossPaise = 0, tdsPaise = 0;
+  for (const row of await query('SELECT * FROM payout_tds_ledger WHERE payee_phone=? AND fy=? AND reversed_at IS NULL', [payee, fy], tx) as LedgerRow[]) {
+    if (await ledgerEntryValid(row, tx)) { grossPaise += Number(row.gross_paise); tdsPaise += Number(row.tds_paise); }
+    else await query("UPDATE payout_tds_ledger SET reversed_at=?, reversal_reason='approval_no_longer_valid' WHERE id=?", [new Date().toISOString(), row.id], tx);
+  }
+  return { grossPaise, tdsPaise };
+}
+async function bindTds(o: { entityId: string; kind: 'payout' | 'referral'; payee: string; payoutPaise: number; revision: number; approvalKey: string; at: string; finance?: PayoutFinance; tx: any }): Promise<PayoutFinance> {
+  const config = (await payoutConfig(o.tx)).rules;
+  const fy = financialYear(o.at);
+  // Earlier approval rounds of the same payout never count twice.
+  await query("UPDATE payout_tds_ledger SET reversed_at=?, reversal_reason='superseded' WHERE entity_id=? AND reversed_at IS NULL", [o.at, o.entityId], o.tx);
+  const prior = await payeeYearTotals(o.payee, fy, o.tx);
+  const panStatus = panStatuses([o.payee]).get(o.payee) ?? 'missing';
+  const auto = calculateTds({ payoutPaise: o.payoutPaise, priorFyGrossPaise: prior.grossPaise, priorFyTdsPaise: prior.tdsPaise, panOnFile: panStatus === 'on_file', tds: config.tds });
+  const manual = o.finance?.tdsManual === true && typeof o.finance.tdsAmount === 'string';
+  const tdsPaise = manual ? parseRupees(o.finance!.tdsAmount!) : auto.tdsPaise;
+  const ledgerId = crypto.randomUUID();
+  await query('INSERT INTO payout_tds_ledger (id,payee_phone,fy,entity_id,kind,revision,approval_key,gross_paise,tds_paise,rate_bps,pan_status,tds_manual,approved_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    [ledgerId, o.payee, fy, o.entityId, o.kind, o.revision, o.approvalKey, o.payoutPaise, tdsPaise, auto.rateBps, panStatus, manual ? 1 : 0, o.at], o.tx);
+  return {
+    ...(o.finance ?? {}), tdsAmount: formatPaise(tdsPaise), tdsManual: manual,
+    tdsBound: { ledgerId, approvalKey: o.approvalKey, fy, rateBps: auto.rateBps, panStatus, autoTdsPaise: auto.tdsPaise, fyTotalPaise: auto.fyTotalPaise, at: o.at },
+  };
+}
+function unbindTds(finance: PayoutFinance): PayoutFinance {
+  const { tdsBound, ...rest } = finance;
+  return tdsBound && !rest.tdsManual ? { ...rest, tdsAmount: undefined } : rest;
+}
+
+type FinanceContext = { config: PayoutConfig; fy: string; pans: Map<string, PanStatus>; totals: Map<string, { gross: number; tds: number }> };
+/** Read-side context for TDS previews (no writes): current FY totals of still-approved ledger rows, and PAN status. */
+async function financeContext(payees: string[], metadata: Map<string, any>): Promise<FinanceContext> {
+  const config = (await payoutConfig()).rules;
+  const fy = financialYear(new Date());
+  const totals = new Map<string, { gross: number; tds: number }>();
+  const bonuses = new Map((await query('SELECT id,payload FROM referral_bonuses')).map(r => [r.id, parse(r.payload)]));
+  for (const row of await query('SELECT * FROM payout_tds_ledger WHERE fy=? AND reversed_at IS NULL', [fy]) as LedgerRow[]) {
+    const approvals = row.kind === 'referral' ? bonuses.get(row.entity_id)?.approvals : metadata.get(row.entity_id)?.payout?.approvals;
+    if (approvalKey(approvals) !== row.approval_key) continue;
+    const t = totals.get(row.payee_phone) ?? { gross: 0, tds: 0 };
+    totals.set(row.payee_phone, { gross: t.gross + Number(row.gross_paise), tds: t.tds + Number(row.tds_paise) });
+  }
+  return { config, fy, totals, pans: panStatuses(payees.filter(Boolean)) };
+}
+const money = (paise: number | null) => (paise === null ? null : formatPaise(paise));
+/** Admin view of commission received, Paisa-Mart revenue, TDS and net payable. Null means "not entered", never zero. */
+function financeView(op: any, payee: string, payout: EligiblePayout | null | undefined, ctx: FinanceContext) {
+  const f: PayoutFinance = op.finance ?? {};
+  const partnerPaise = payout ? parseRupees(payout.customerAmount) : null;
+  const commission = typeof f.commissionReceived === 'string' ? f.commissionReceived : null;
+  const autoRevenue = paisamartRevenuePaise(commission === null ? null : parseRupees(commission), partnerPaise);
+  const paisamartRevenue = f.paisamartRevenueManual && typeof f.paisamartRevenue === 'string'
+    ? { value: f.paisamartRevenue, manual: true } : { value: money(autoRevenue), manual: false };
+  const bound = !!payout && !!f.tdsBound && f.tdsBound.approvalKey === approvalKey(payout.approvals) && approvalKey(payout.approvals) !== '';
+  let tds: { value: string | null; manual: boolean; bound: boolean; rate: string | null; panStatus: PanStatus | null; fy: string | null };
+  if (partnerPaise === null) tds = { value: null, manual: false, bound: false, rate: null, panStatus: null, fy: null };
+  else if (bound) tds = { value: f.tdsAmount ?? null, manual: !!f.tdsManual, bound: true, rate: formatBps(f.tdsBound!.rateBps), panStatus: f.tdsBound!.panStatus, fy: f.tdsBound!.fy };
+  else {
+    const panStatus = payee ? ctx.pans.get(payee) ?? 'missing' : 'missing';
+    const prior = ctx.totals.get(payee) ?? { gross: 0, tds: 0 };
+    const preview = calculateTds({ payoutPaise: partnerPaise, priorFyGrossPaise: prior.gross, priorFyTdsPaise: prior.tds, panOnFile: panStatus === 'on_file', tds: ctx.config.tds });
+    const manual = f.tdsManual === true && typeof f.tdsAmount === 'string';
+    tds = { value: manual ? f.tdsAmount! : formatPaise(preview.tdsPaise), manual, bound: false, rate: formatBps(preview.rateBps), panStatus, fy: ctx.fy };
+  }
+  const netPayable = f.netPayableManual && typeof f.netPayable === 'string'
+    ? { value: f.netPayable, manual: true }
+    : { value: partnerPaise === null || tds.value === null ? null : formatPaise(partnerPaise - parseRupees(tds.value)), manual: false };
+  const suggested = payout?.calculation?.commissionPaise;
+  return { commissionReceived: commission, commissionSuggested: typeof suggested === 'number' ? formatPaise(suggested) : null, paisamartRevenue, tds, netPayable, payeePhone: payee || null };
+}
+
+export type FinanceUpdate = { version: number; commissionReceived?: string | null; paisamartRevenue?: string | null; tdsAmount?: string | null; netPayable?: string | null };
+/** Commission received, Paisa-Mart revenue, TDS and net payable: auto-filled, admin-editable, no dual approval. */
+export async function updateFinance(id: string, input: FinanceUpdate, actor: Actor) {
+  if (!['admin', 'ops'].includes(actor.role)) throw new OperationsError('Only admin and operations staff may edit finance fields', 403);
+  if (url) throw new OperationsError('Finance entry requires the configured SQLite deployment', 503);
+  await migrate();
+  const amount = (value: string, label: string) => formatPaise(rule(() => parseRupees(value, label)));
+  const commission = input.commissionReceived == null ? input.commissionReceived : amount(input.commissionReceived, 'Commission received');
+  const revenue = input.paisamartRevenue == null ? input.paisamartRevenue : formatPaise(rule(() => parseSignedRupees(input.paisamartRevenue!, 'Paisa-Mart revenue')));
+  const tds = input.tdsAmount == null ? input.tdsAmount : amount(input.tdsAmount, 'TDS');
+  const net = input.netPayable == null ? input.netPayable : amount(input.netPayable, 'Net payable');
+  return transaction(async tx => {
+    const context = await payoutContext(id, tx);
+    if (context.version !== input.version) throw new OperationsError('Application changed. Refresh and try again.', 409);
+    if (context.testAccount) throw new OperationsError('Finance fields are not available for the Play review test account', 403);
+    const payout = context.current.payout as EligiblePayout | undefined;
+    const before: PayoutFinance = context.current.finance ?? {};
+    const next: PayoutFinance = { ...before };
+    if (commission !== undefined) next.commissionReceived = commission;
+    if (revenue !== undefined) { next.paisamartRevenue = revenue ?? undefined; next.paisamartRevenueManual = revenue !== null; }
+    if (net !== undefined) { next.netPayable = net ?? undefined; next.netPayableManual = net !== null; }
+    const bound = payout && before.tdsBound && before.tdsBound.approvalKey === approvalKey(payout.approvals) ? before.tdsBound : undefined;
+    if (tds !== undefined) {
+      if (tds !== null) {
+        if (!payout) throw new OperationsError('Save the payout before entering TDS');
+        if (parseRupees(tds) > parseRupees(payout.customerAmount)) throw new OperationsError('TDS cannot exceed the payout');
+      }
+      next.tdsManual = tds !== null;
+      next.tdsAmount = tds ?? (bound ? formatPaise(bound.autoTdsPaise) : undefined);
+      // Once bound at final approval, the ledger keeps the value actually withheld and whether it was entered by hand.
+      if (bound) await query('UPDATE payout_tds_ledger SET tds_paise=?, tds_manual=? WHERE id=? AND reversed_at IS NULL', [parseRupees(next.tdsAmount!), tds !== null ? 1 : 0, bound.ledgerId], tx);
+    }
+    const at = new Date().toISOString();
+    next.editedBy = actor.id; next.editedAt = at;
+    await query('INSERT INTO admin_operations(id,version,payload) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version,payload=excluded.payload',
+      [id, context.version + 1, JSON.stringify({ ...context.current, finance: next, updatedAt: at })], tx);
+    const pick = (f: PayoutFinance) => ({ commissionReceived: f.commissionReceived ?? null, paisamartRevenue: f.paisamartRevenueManual ? f.paisamartRevenue : null, tdsAmount: f.tdsManual ? f.tdsAmount : null, netPayable: f.netPayableManual ? f.netPayable : null });
+    await audit(actor, 'payout_finance_update', id, { fields: Object.keys(input).filter(k => k !== 'version'), before: pick(before), after: pick(next), ledgerUpdated: !!bound && tds !== undefined, fromVersion: context.version, toVersion: context.version + 1 }, tx);
+    return { version: context.version + 1 };
+  });
+}
+
+// Referral bonus: ₹500 (configurable) to the referrer after the referee's first Disbursed loan or first Card Activation.
+// Insurance never qualifies. Uses the same Executive + Manager approval rules and counts toward the TDS ledger.
+const SYSTEM_ACTOR: Actor = { id: 'system', email: 'system', role: 'admin' };
+export async function referralOverview() {
+  await migrate();
+  const config = (await payoutConfig()).rules;
+  const links = await query('SELECT referee_phone AS "refereePhone", referrer_phone AS "referrerPhone", created_by AS "createdBy", created_at AS "createdAt" FROM referral_links ORDER BY created_at DESC');
+  const bonuses: Record<string, unknown>[] = [];
+  for (const b of await query('SELECT * FROM referral_bonuses ORDER BY created_at DESC')) {
+    const p = parse(b.payload);
+    bonuses.push({
+      id: b.id, referrerPhone: b.referrer_phone, refereePhone: b.referee_phone, applicationId: b.application_id, fy: b.fy,
+      amount: formatPaise(Number(b.amount_paise)), version: Number(b.version), editedBy: p.editedBy ?? null, approvals: p.approvals ?? {},
+      status: (await validPair(p.approvals, p.revision)) ? 'approved' : 'pending', tdsAmount: p.tds?.tdsAmount ?? null, createdAt: b.created_at,
+    });
+  }
+  return { links, bonuses, bonusAmount: formatPaise(config.referral.bonusPaise), yearlyCap: config.referral.yearlyCap };
+}
+export async function saveReferralLink(input: { refereePhone: string; referrerPhone: string }, actor: Actor) {
+  if (!['admin', 'ops'].includes(actor.role)) throw new OperationsError('Only admin and operations staff may record referrals', 403);
+  if (url) throw new OperationsError('Referrals require the configured SQLite deployment', 503);
+  await migrate();
+  const referee = normalizePayeePhone(input.refereePhone), referrer = normalizePayeePhone(input.referrerPhone);
+  if (!referee || !referrer) throw new OperationsError('Enter valid 10-digit mobile numbers for the referee and the referrer');
+  if (referee === referrer) throw new OperationsError('A customer cannot refer themselves');
+  if (isReviewPhone(referee) || isReviewPhone(referrer)) throw new OperationsError('Referrals are not available for the Play review test account', 403);
+  return transaction(async tx => {
+    if ((await query('SELECT id FROM referral_bonuses WHERE referee_phone=?', [referee], tx)).length) throw new OperationsError('A referral bonus already exists for this referee', 409);
+    const at = new Date().toISOString();
+    await query('INSERT INTO referral_links(referee_phone,referrer_phone,created_by,created_at) VALUES(?,?,?,?) ON CONFLICT(referee_phone) DO UPDATE SET referrer_phone=excluded.referrer_phone,created_by=excluded.created_by,created_at=excluded.created_at',
+      [referee, referrer, actor.email, at], tx);
+    await audit(actor, 'referral_link_saved', 'referral:' + referee, { referrer }, tx);
+    return { refereePhone: referee };
+  });
+}
+export async function createReferralBonus(input: { refereePhone: string }, actor: Actor) {
+  if (!['admin', 'ops'].includes(actor.role)) throw new OperationsError('Only admin and operations staff may create referral bonuses', 403);
+  if (url) throw new OperationsError('Referrals require the configured SQLite deployment', 503);
+  await migrate();
+  const referee = normalizePayeePhone(input.refereePhone);
+  if (!referee) throw new OperationsError('Enter a valid 10-digit referee mobile number');
+  // The referee's first qualifying application: Disbursed loan or Card Activation (insurance excluded).
+  const qualifying = (await applications(SYSTEM_ACTOR)).data
+    .filter(r => !r.testAccount && REFERRAL_QUALIFYING[r.productType] === r.stage && phoneKey(r.mobile) === referee)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
+  return transaction(async tx => {
+    const link = (await query('SELECT * FROM referral_links WHERE referee_phone=?', [referee], tx))[0];
+    if (!link) throw new OperationsError('Record who referred this customer first');
+    if ((await query('SELECT id FROM referral_bonuses WHERE referee_phone=?', [referee], tx)).length) throw new OperationsError('A referral bonus already exists for this referee', 409);
+    if (!qualifying) throw new OperationsError('The referee has no Disbursed loan or Card Activation yet (insurance does not qualify)');
+    const config = (await payoutConfig(tx)).rules;
+    const at = new Date().toISOString(), fy = financialYear(at);
+    const count = Number((await query('SELECT COUNT(*) AS n FROM referral_bonuses WHERE referrer_phone=? AND fy=?', [link.referrer_phone, fy], tx))[0]?.n ?? 0);
+    if (!referralCapAllows(count, config.referral.yearlyCap)) throw new OperationsError('This referrer has reached the yearly cap of ' + config.referral.yearlyCap + ' referral bonuses', 409);
+    const id = crypto.randomUUID();
+    await query('INSERT INTO referral_bonuses(id,referrer_phone,referee_phone,application_id,fy,amount_paise,version,payload,created_by,created_at) VALUES(?,?,?,?,?,?,0,?,?,?)',
+      [id, link.referrer_phone, referee, qualifying.id, fy, config.referral.bonusPaise, JSON.stringify({ revision: 1, editedBy: actor.id, approvals: {} }), actor.email, at], tx);
+    await audit(actor, 'referral_bonus_created', id, { referrer: link.referrer_phone, referee, applicationId: qualifying.id, amount: formatPaise(config.referral.bonusPaise), fy }, tx);
+    return { id };
+  });
+}
+export async function approveReferralBonus(id: string, version: number, actor: Actor) {
+  if (!['executive', 'manager'].includes(actor.role)) throw new OperationsError('Executive or manager approval permission required', 403);
+  if (url) throw new OperationsError('Referrals require the configured SQLite deployment', 503);
+  await migrate();
+  return transaction(async tx => {
+    const bonus = (await query('SELECT * FROM referral_bonuses WHERE id=?', [id], tx))[0];
+    if (!bonus) throw new OperationsError('Referral bonus not found', 404);
+    if (Number(bonus.version) !== version) throw new OperationsError('Referral bonus changed. Refresh and review again.', 409);
+    const p = parse(bonus.payload);
+    const role = actor.role as PayoutApprovalRole;
+    const approvals: PayoutApprovals = { ...(p.approvals ?? {}) };
+    if (p.editedBy === actor.id) throw new OperationsError('The bonus creator cannot approve it', 403);
+    if (approvals[role]) throw new OperationsError('This role has already approved this bonus', 409);
+    if (Object.values(approvals).some(a => a?.actorId === actor.id)) throw new OperationsError('Two different staff members must approve', 403);
+    const at = new Date().toISOString();
+    const next = { ...p, approvals: { ...approvals, [role]: { actorId: actor.id, email: actor.email, at, revision: p.revision } } };
+    if (await validPair(next.approvals, next.revision, tx)) {
+      const config = (await payoutConfig(tx)).rules, fy = financialYear(at);
+      let approved = 0;
+      for (const other of await query('SELECT * FROM referral_bonuses WHERE referrer_phone=? AND fy=? AND id<>?', [bonus.referrer_phone, fy, id], tx)) {
+        const op = parse(other.payload);
+        if (await validPair(op.approvals, op.revision, tx)) approved++;
+      }
+      if (!referralCapAllows(approved, config.referral.yearlyCap)) throw new OperationsError('This referrer has reached the yearly cap of ' + config.referral.yearlyCap + ' referral bonuses', 409);
+      const bound = await bindTds({ entityId: id, kind: 'referral', payee: bonus.referrer_phone, payoutPaise: Number(bonus.amount_paise), revision: next.revision, approvalKey: approvalKey(next.approvals), at, tx });
+      next.tds = { tdsAmount: bound.tdsAmount, ledgerId: bound.tdsBound!.ledgerId, fy: bound.tdsBound!.fy, rateBps: bound.tdsBound!.rateBps, panStatus: bound.tdsBound!.panStatus };
+    }
+    await query('UPDATE referral_bonuses SET version=?, payload=? WHERE id=?', [version + 1, JSON.stringify(next), id], tx);
+    await audit(actor, 'referral_bonus_approval', id, { role, fromVersion: version, toVersion: version + 1 }, tx);
+    return { version: version + 1 };
+  });
 }
 export type CustomerApplication = { referenceNumber: string; productType: string; stage: string; createdAt: string; updatedAt: string; details: Record<string, string> };
 // Lists the signed-in customer's own submissions with the current admin-processed stage.

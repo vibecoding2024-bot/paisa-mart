@@ -19,6 +19,13 @@ import {
   updateApplication,
   updatePayout,
   approvePayout,
+  payoutConfig,
+  savePayoutConfig,
+  updateFinance,
+  referralOverview,
+  saveReferralLink,
+  createReferralBonus,
+  approveReferralBonus,
   type Actor,
 } from "../lib/admin-operations";
 export const operationsRouter = new Hono<{ Variables: { actor: Actor } }>();
@@ -344,10 +351,57 @@ operationsRouter.get("/transactions", (c) =>
   c.json({ success: true, ...localDirectory("transactions", c.get("actor")) }),
 );
 
+const payoutCalculation = z.object({
+  baseAmount: z.string().max(16).optional(),
+  totalRatePercent: z.string().max(7).optional(),
+  vehicleCondition: z.enum(['New Vehicle', 'Used Vehicle']).optional(),
+  commissionReceived: z.string().max(16).optional(),
+}).strict();
 operationsRouter.put('/applications/:id/payout', async c => {
-  const p = z.object({ version: z.number().int().min(0), homeVersion: z.number().int().min(0).optional(), customerAmount: z.string().max(15), paisamartAmount: z.string().max(15) }).strict().safeParse(await c.req.json().catch(() => null));
+  const p = z.object({
+    version: z.number().int().min(0), homeVersion: z.number().int().min(0).optional(),
+    customerAmount: z.string().max(15).optional(), paisamartAmount: z.string().max(15).optional(),
+    calculation: payoutCalculation.optional(), payeePhone: z.string().max(20).optional(),
+  }).strict().safeParse(await c.req.json().catch(() => null));
   if (!p.success) return c.json({ success: false, message: 'Enter both non-negative payout amounts and the current version' }, 400);
   return c.json({ success: true, ...await updatePayout(c.req.param('id'), p.data, c.get('actor')) });
+});
+const nullableAmount = z.union([z.string().max(17), z.null()]).optional();
+operationsRouter.put('/applications/:id/finance', async c => {
+  const p = z.object({
+    version: z.number().int().min(0), commissionReceived: nullableAmount, paisamartRevenue: nullableAmount, tdsAmount: nullableAmount, netPayable: nullableAmount,
+  }).strict().safeParse(await c.req.json().catch(() => null));
+  if (!p.success) return c.json({ success: false, message: 'Enter amounts with at most two decimal places and the current version' }, 400);
+  return c.json({ success: true, ...await updateFinance(c.req.param('id'), p.data, c.get('actor')) });
+});
+const payoutStaffOnly = (actor: Actor) => actor.role === 'viewer';
+operationsRouter.get('/payout-config', async c => {
+  if (payoutStaffOnly(c.get('actor'))) return c.json({ success: false, message: 'Payout rates require authorized staff access' }, 403);
+  return c.json({ success: true, data: await payoutConfig() });
+});
+operationsRouter.put('/payout-config', async c => {
+  const p = z.object({ version: z.number().int().min(0), rules: z.unknown() }).strict().safeParse(await c.req.json().catch(() => null));
+  if (!p.success) return c.json({ success: false, message: 'Send the complete payout rates and the current version' }, 400);
+  return c.json({ success: true, ...await savePayoutConfig(p.data, c.get('actor')) });
+});
+operationsRouter.get('/referrals', async c => {
+  if (payoutStaffOnly(c.get('actor'))) return c.json({ success: false, message: 'Referrals require authorized staff access' }, 403);
+  return c.json({ success: true, data: await referralOverview() });
+});
+operationsRouter.post('/referrals/links', async c => {
+  const p = z.object({ refereePhone: z.string().max(20), referrerPhone: z.string().max(20) }).strict().safeParse(await c.req.json().catch(() => null));
+  if (!p.success) return c.json({ success: false, message: 'Enter the referee and referrer mobile numbers' }, 400);
+  return c.json({ success: true, ...await saveReferralLink(p.data, c.get('actor')) });
+});
+operationsRouter.post('/referrals/bonuses', async c => {
+  const p = z.object({ refereePhone: z.string().max(20) }).strict().safeParse(await c.req.json().catch(() => null));
+  if (!p.success) return c.json({ success: false, message: 'Enter the referee mobile number' }, 400);
+  return c.json({ success: true, ...await createReferralBonus(p.data, c.get('actor')) });
+});
+operationsRouter.post('/referrals/bonuses/:id/approve', async c => {
+  const p = z.object({ version: z.number().int().min(0) }).strict().safeParse(await c.req.json().catch(() => null));
+  if (!p.success) return c.json({ success: false, message: 'Refresh and review the current referral bonus' }, 400);
+  return c.json({ success: true, ...await approveReferralBonus(c.req.param('id'), p.data.version, c.get('actor')) });
 });
 operationsRouter.post('/applications/:id/payout/approve', async c => {
   const p = z.object({ version: z.number().int().min(0), homeVersion: z.number().int().min(0).optional() }).strict().safeParse(await c.req.json().catch(() => null));
