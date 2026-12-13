@@ -1,3 +1,72 @@
+# HANDOFF — Follow-ups after the push (13 Dec 2026) — CURRENT STATE
+
+The payout section below this one still describes the branch accurately. This section records the follow-ups only.
+
+- **Branch:** `feature/payout-updates-20261211`, pushed at `fa8f858`. This HANDOFF commit is **local only (not pushed)**. No merge, deploy, server restart or production/AWS access.
+- **Walkthrough evidence:** the owner said "walkthrough done" and the branch was pushed. The local backend log for that session shows only the agent's setup calls (health, admin login, staff creation): no customer sign-in, application, admin or payout request reached it. The payout flows were therefore **not exercised end to end before the push**. The phone test below is the first end-to-end run.
+
+### 1. Cleanup — done
+- Deleted the WSL walkthrough copy `~/pm-walkthrough` (1.6 GB) and the throwaway walkthrough database, with its local-only `secrets.env`, `LOGINS.txt` and headless-browser profile (agent scratchpad).
+- Ports 3901 and 8081: nothing listening (connections refused).
+
+### 2. Phone test APK — built and checked
+- **APK:** `C:\Users\Swetha Anusha\Pictures\CHAITANYA\paisa mart\test-builds\payout-updates-fa8f858\PaisaMart-TEST-payout-updates-fa8f858.apk`
+  - 62.8 MB; SHA-256 `d948e1a5b3618c38d4096c3ac590e40eb3977d6d0b31c3ac87ea95961c7cc6ad`.
+  - `BUILD_INFO.txt` and `SHA256SUMS.txt` are beside it, outside the repo.
+- **Checked:**
+  - Gradle `BUILD SUCCESSFUL` (8m 26s). Package `com.paisamart.app.test`, label "PM Test", arm64-v8a.
+  - Signed with the Android debug key (`CN=Android Debug`), not the Play upload key. Cleartext flag present.
+  - The bundle contains `http://127.0.0.1:3901` and the production guard; the production origin appears once, only as the guarded default.
+  - "Net payable", the success sentence and "Referral bonus" are present.
+- **Note:** the first run stopped at the agent's own post-build check (`grep -q` under `pipefail`). The checks were rerun on the same APK and pass; the script is fixed.
+- **Build method:** `build-phone-apk.sh` (agent scratchpad), based on the tracked `docs/play-store-remediation-20261122/wsl-build.sh`:
+  - WSL clean clone at `fa8f858`; `pnpm install --frozen-lockfile`; `expo prebuild --clean`; `assembleRelease` for arm64-v8a, debug-signed.
+  - JDK 17 and the Android SDK are the existing ones in `~/pm-play` (used read-only).
+- **Test-only changes, in the build copy only (never committed):**
+  - applicationId `com.paisamart.app.test`, label "PM Test", so it installs beside the real app.
+  - `usesCleartextTraffic` for the local HTTP backend.
+  - `EXPO_PUBLIC_API_URL=http://127.0.0.1:3901` and `EXPO_PUBLIC_TEST_ENV=1`: the app refuses to start if it would talk to production.
+- **Phone reaches the backend over USB:** `adb reverse tcp:3901 tcp:3901`. adb is at `.build-tools/android-sdk/platform-tools/adb.exe`.
+- **Local backend:** not running. Start it only for the phone test, with a fresh throwaway database and dev OTP (the scratchpad `walkthrough/start-backend.sh`). Admin steps (partner, commission, approvals, referral) can be done in the app (Profile → Admin) or by the agent through the local admin API.
+- **Phone test: pending (owner).** The checklist covers the DOB picker, scroll to first error, success toast, Life payout (₹25,000 commission → ₹5,000, rate 20%), and the referral bonus. The bonus should appear only in "My eligible payouts", not in the Home/Earnings totals.
+
+### 3. Products "Up to" amounts — PLAN ONLY, awaiting owner approval
+- **Branch:** `fix/products-upto-amounts-20261213`, created from `origin/main` `96ad348` in worktree `.products-upto`. No commits, no edits.
+- **Where the amounts come from:**
+  - Hard-coded `commission` strings in `mobile/src/app/(tabs)/products.tsx` (L104–468), shown on every partner card as "Potential commission".
+    - Credit Cards: "Earn up to ₹1,500–₹4,000" (12 cards). Bank Accounts: "Earn up to ₹600" (2).
+    - Home loans: "up to 1.5%" (51). Personal: "up to 2.5%" (51). Business: "2.5%" (51). Insta: "up to 3.5%" (13). Vehicle: "up to 2.5%" (10).
+    - Health: "up to 15%" (6). Life: "up to 20%" (8). Motor: "up to 30%" (18).
+    - Gold: "0.7%" (6; hidden, flag off). Real Estate: "up to 20%" (8; hidden, flag off).
+  - The same kind of outdated values are on `mobile/src/app/payout-structure.tsx` (Profile → Payout structure, 20 lines), and they also disagree with Products: Personal 2% vs 2.5%, Motor 20% vs 30%.
+  - Not displayed: `product-store.ts` `commission` strings (passed to the share card, never rendered) and `incentive-store.ts` `COMMISSION_RATES` (unused).
+- **Proposal (recommended A):**
+  - Rename the label to "Payout basis". Show the rule's basis with no amount and no "Earn"/"up to", and remove the line for Gold and Real Estate.
+  - **Why A:** rates are admin-editable now, so fixed numbers would drift again, and amounts read as earnings claims (Play risk).
+  - **Option B:** add the default rates (Insta 1.6%, Vehicle 0.4%/1%, Health 10%, Life 20% of commission).
+  - **Sequencing:** ship after the payout PR, because the rules exist only on that branch.
+
+### 4. Windows dev-server (`semver/functions/satisfies`) — root cause found, fix PROPOSED only
+- **Cause, step by step:**
+  - Reanimated 4.3.0 statically imports `scripts/validate-worklets-version.js` (via `NativeReanimated.js`/`JSReanimated.js` → `workletsVersion.js`), which requires `semver/functions/satisfies` (semver ≥7).
+  - `metro.config.js` sets `disableHierarchicalLookup: true`, so Metro resolves `semver` only from `mobile/node_modules` (and root `node_modules`), never from the package's nested `node_modules`.
+  - Windows installs use `mobile/bun.lock` (via `deployment/requirements/install_dependencies.py`), which hoists **semver 6.3.1** to the top. 7.7.3 is nested under reanimated, out of Metro's reach, and 6.3.1 has no `functions/` folder.
+  - WSL, the Play AAB and web release builds use `mobile/pnpm-lock.yaml` (`nodeLinker: hoisted`), which hoists **semver 7.8.5**, so they work.
+- **The two lockfiles have drifted:** `bun.lock` was last changed 5 Nov (`5255a85`), `pnpm-lock.yaml` 15 Oct (`9594380`). Local tests, typecheck and lint run on the bun tree, while shipped builds use the pnpm tree.
+- **Proposed fix (needs no repo change):** on Windows, install the mobile dependencies from `pnpm-lock.yaml` with `npx pnpm@10.28.2 install --frozen-lockfile`, then `npx expo start --web`. Verify that the web bundle loads.
+- **Follow-up (repo change, needs approval):** keep one lockfile for `mobile/`. pnpm is recommended because the releases use it: remove `mobile/bun.lock` and switch the installer.
+- **Not recommended:**
+  - Editing `metro.config.js` (marked do-not-change; it would mask the drift).
+  - A `semver` override in `package.json` (Babel packages expect semver 6).
+
+### Next action
+1. Owner installs the APK and runs the 5-step phone checklist. The agent starts the local backend on request and runs the admin steps if asked.
+2. Owner chooses A or B for Products (and whether `payout-structure.tsx` is in scope). Only then edit on `fix/products-upto-amounts-20261213`.
+3. Owner approves the Windows dev-server fix (environment only) and/or the lockfile consolidation.
+4. Payout PR: review, CA tax confirmation, then merge and deploy only with explicit separate authorization.
+
+---
+
 # HANDOFF — Payout rules, TDS, finance fields, referral bonus and form fixes (13 Dec 2026) — CURRENT STATE
 
 - **Branch:** `feature/payout-updates-20261211`, worktree `.payout-updates`, based on `origin/main` `96ad348` (PR #12 merge).
