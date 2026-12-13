@@ -48,7 +48,7 @@
   - Success toast with the exact text "Details submitted successfully. We will contact you shortly."
 - **Database:** additive only (`CREATE TABLE IF NOT EXISTS`: `admin_payout_config`, `payout_tds_ledger`, `referral_links`, `referral_bonuses`). Existing payout records load unchanged and show finance fields as "Not entered" (tested).
 
-### Files changed (vs `96ad348`, 33 files including HANDOFF.md)
+### Files changed (vs `96ad348`, 34 files including HANDOFF.md)
 - **Backend:**
   - `backend/src/lib/admin-operations.ts`
   - `backend/src/routes/admin-operations.ts`
@@ -110,13 +110,13 @@
 
 ### Open items
 - **Tax review by the CA:** the TDS section and rates, the whole-year catch-up, and insurance paying the partner only (s.41).
-- **Owner walkthrough pending:** the owner will walk through the app locally before the push. **Not run:** a native Android/iOS device check of the DOB picker, scroll-to-error and toast; a web UI walk-through of the new admin panels.
+- **Owner walkthrough done (13 Dec 2026):** the owner walked through a local web build (WSL `expo export --platform web` of `a48f5de`, test mode, pointed only at a throwaway local backend and SQLite database). The Windows Expo dev server does not start (Metro cannot resolve `semver/functions/satisfies` for reanimated because `metro.config.js` disables hierarchical lookup); this also happens on `main` and is a separate issue. **Not run:** a native Android/iOS device check of the DOB picker, scroll-to-error and toast.
 - Finance, rates and referrals use the SQLite path (production is EC2 + SQLite). The Postgres path returns 503, as payouts already did.
 - Referral links are entered by admins; the onboarding referral code is still not sent to the server.
 - B4 (copy change) was dropped by the owner. A stale "Refer & Earn ₹500" string remains only in tracked build artifacts (`backend/public`, `deployment/approved-web.tar.gz`), which are untouched.
 
 ### Next action
-1. **After the owner's local walkthrough, push and open the PR (authorized only once the walkthrough is done).** Then: `git push -u origin feature/payout-updates-20261211` and open https://github.com/vibecoding2024-bot/paisa-mart/compare/main...feature/payout-updates-20261211?expand=1 (`gh` is not installed).
+1. **Branch pushed after the owner's walkthrough.** The owner opens the PR at https://github.com/vibecoding2024-bot/paisa-mart/compare/main...feature/payout-updates-20261211?expand=1 (`gh` is not installed).
 2. Review checks; merge only with explicit authorization.
 3. Build a uniquely named release and deploy it separately, under authorization, with the guarded toolkit (backup first; the backend restart is needed for the new tables and routes). Then verify the admin and customer UI live.
 
