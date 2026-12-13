@@ -1,7 +1,7 @@
 # HANDOFF — Payout rules, TDS, finance fields, referral bonus and form fixes (13 Dec 2026) — CURRENT STATE
 
 - **Branch:** `feature/payout-updates-20261211`, worktree `.payout-updates`, based on `origin/main` `96ad348` (PR #12 merge).
-- **Local commits only:** `98995f9` (backend + shared rules), `c9b93f6` (admin UI), `38dc0c8` (form fixes), then this docs commit. **Not pushed. No PR, merge, deploy, restart or AWS/production access.**
+- **Commits:** `98995f9` (backend + shared rules), `c9b93f6` (admin UI), `38dc0c8` (form fixes), `304edc3` (docs), `a48f5de` (referral bonuses excluded from Home/Earnings totals), then HANDOFF updates. **Pushed to origin on 13 Dec 2026, after the owner's local walkthrough, at the owner's request. The owner opens the PR (`gh` is not installed). No merge, deploy, restart or AWS/production access.**
 - Dependencies were installed with the tracked frozen installer (`deployment/requirements/install_dependencies.py`). Lockfiles are byte-identical and no `node_modules` is tracked.
 
 ### What was built
