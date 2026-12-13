@@ -1,4 +1,4 @@
-# HANDOFF — Follow-ups after the push (13 Dec 2026) — CURRENT STATE
+# HANDOFF — Follow-ups after the push (13 Dec 2026, updated 14 Dec) — CURRENT STATE
 
 The payout section below this one still describes the branch accurately. This section records the follow-ups only.
 
@@ -30,8 +30,26 @@ The payout section below this one still describes the branch accurately. This se
 - **Local backend:** not running. Start it only for the phone test, with a fresh throwaway database and dev OTP (the scratchpad `walkthrough/start-backend.sh`). Admin steps (partner, commission, approvals, referral) can be done in the app (Profile → Admin) or by the agent through the local admin API.
 - **Phone test: pending (owner).** The checklist covers the DOB picker, scroll to first error, success toast, Life payout (₹25,000 commission → ₹5,000, rate 20%), and the referral bonus. The bonus should appear only in "My eligible payouts", not in the Home/Earnings totals.
 
-### 3. Products "Up to" amounts — PLAN ONLY, awaiting owner approval
-- **Branch:** `fix/products-upto-amounts-20261213`, created from `origin/main` `96ad348` in worktree `.products-upto`. No commits, no edits.
+### 3. Products "Up to" amounts — PLAN APPROVED (14 Dec): Option A, including `payout-structure.tsx`. Still plan only; implement after the payout PR is merged
+- **Owner decision (14 Dec):** Option A; `payout-structure.tsx` is in scope; plan only for now; ship after the payout PR.
+- **Branch:** `fix/products-upto-amounts-20261213`, created from `origin/main` `96ad348` in worktree `.products-upto`. No commits, no edits. When the payout PR is merged, rebase it onto the new `main` first.
+- **Approved plan, Products (`mobile/src/app/(tabs)/products.tsx`):**
+  - Card label "Potential commission" (L1091) → "Payout basis".
+  - Replace each `commission` string, with no amount and no "Earn"/"up to":
+    - Credit Cards → "Fixed payout per approved card". Bank Accounts → "Fixed payout per account opened".
+    - Home, Personal, Business Loans → "Payout after disbursal".
+    - Insta Loans → "Share of net disbursed amount". Vehicle Loans → "Share of disbursed amount (new or used)".
+    - Health, Motor → "Share of net premium (excl. GST)". Life → "Share of the commission Paisa-Mart receives".
+    - Gold, Real Estate (hidden behind flags) → no payout line.
+- **Approved plan, Payout structure (`mobile/src/app/payout-structure.tsx`):**
+  - "Commission Summary — All Products" → "Payout Basis — All Products"; column "Payout / Commission" → "Payout basis".
+  - The summary table (L38–48) and the Loans, Insurance and Banking sections (L81–125) use the same wording as Products. Remove the Gold Loans row and bullet (no Gold rule in the new payout config).
+  - Insurance note: Health and Motor are calculated on net premium excluding GST; Life on the commission Paisa-Mart receives. Paid after policy issuance and premium realization.
+  - General Conditions, L146 "TDS will be deducted @ 5%… PAN is mandatory." contradicts the new rules. Proposed: "TDS is deducted at 2% (20% if PAN is not provided) once your payouts in a financial year cross ₹20,000." Final wording must match the payout branch and the CA's confirmation.
+  - "Last Updated: July 2025" → the ship date.
+  - Unchanged, owner to confirm they are still true: wallet withdrawal charge (2% + GST) and the 45-day payout cycle.
+- **Guard test (new):** a source test that fails if the Products `commission` fields or the Payout structure rows contain "Earn", "up to", a ₹ amount or a percentage.
+- **Out of scope:** `product-store.ts` commission strings (share-card fallback, not displayed), `incentive-store.ts` `COMMISSION_RATES` (unused), and unrelated "up to" text (wallet limits, product features).
 - **Where the amounts come from:**
   - Hard-coded `commission` strings in `mobile/src/app/(tabs)/products.tsx` (L104–468), shown on every partner card as "Potential commission".
     - Credit Cards: "Earn up to ₹1,500–₹4,000" (12 cards). Bank Accounts: "Earn up to ₹600" (2).
@@ -40,30 +58,34 @@ The payout section below this one still describes the branch accurately. This se
     - Gold: "0.7%" (6; hidden, flag off). Real Estate: "up to 20%" (8; hidden, flag off).
   - The same kind of outdated values are on `mobile/src/app/payout-structure.tsx` (Profile → Payout structure, 20 lines), and they also disagree with Products: Personal 2% vs 2.5%, Motor 20% vs 30%.
   - Not displayed: `product-store.ts` `commission` strings (passed to the share card, never rendered) and `incentive-store.ts` `COMMISSION_RATES` (unused).
-- **Proposal (recommended A):**
-  - Rename the label to "Payout basis". Show the rule's basis with no amount and no "Earn"/"up to", and remove the line for Gold and Real Estate.
-  - **Why A:** rates are admin-editable now, so fixed numbers would drift again, and amounts read as earnings claims (Play risk).
-  - **Option B:** add the default rates (Insta 1.6%, Vehicle 0.4%/1%, Health 10%, Life 20% of commission).
-  - **Sequencing:** ship after the payout PR, because the rules exist only on that branch.
+- **Why Option A (chosen over B, which would show the default rates):** rates are admin-editable now, so fixed numbers would drift again, and amounts read as earnings claims (Play risk).
+- **Sequencing:** ship after the payout PR, because the rules exist only on that branch.
 
-### 4. Windows dev-server (`semver/functions/satisfies`) — root cause found, fix PROPOSED only
+### 4. Windows dev-server (`semver/functions/satisfies`) — FIXED in `.payout-updates/mobile` (environment only, 14 Dec); lockfile consolidation NOT approved yet
 - **Cause, step by step:**
   - Reanimated 4.3.0 statically imports `scripts/validate-worklets-version.js` (via `NativeReanimated.js`/`JSReanimated.js` → `workletsVersion.js`), which requires `semver/functions/satisfies` (semver ≥7).
   - `metro.config.js` sets `disableHierarchicalLookup: true`, so Metro resolves `semver` only from `mobile/node_modules` (and root `node_modules`), never from the package's nested `node_modules`.
   - Windows installs use `mobile/bun.lock` (via `deployment/requirements/install_dependencies.py`), which hoists **semver 6.3.1** to the top. 7.7.3 is nested under reanimated, out of Metro's reach, and 6.3.1 has no `functions/` folder.
   - WSL, the Play AAB and web release builds use `mobile/pnpm-lock.yaml` (`nodeLinker: hoisted`), which hoists **semver 7.8.5**, so they work.
 - **The two lockfiles have drifted:** `bun.lock` was last changed 5 Nov (`5255a85`), `pnpm-lock.yaml` 15 Oct (`9594380`). Local tests, typecheck and lint run on the bun tree, while shipped builds use the pnpm tree.
-- **Proposed fix (needs no repo change):** on Windows, install the mobile dependencies from `pnpm-lock.yaml` with `npx pnpm@10.28.2 install --frozen-lockfile`, then `npx expo start --web`. Verify that the web bundle loads.
-- **Follow-up (repo change, needs approval):** keep one lockfile for `mobile/`. pnpm is recommended because the releases use it: remove `mobile/bun.lock` and switch the installer.
+- **Second cause, found while verifying:** on this PC `npx expo` runs a cached **Expo CLI 56.1.16**, not the project's **54.0.15** (`mobile/node_modules/.bin/expo` → 54.0.15). That CLI fails with "As of SDK 56, expo-router is no longer compatible with react-navigation". Use the project's CLI instead of `npx expo`.
+- **Applied, owner-approved 14 Dec (environment only, no repo change):**
+  - In `.payout-updates/mobile`: `CI=true npx pnpm@10.28.2 install --frozen-lockfile --config.confirmModulesPurge=false`. pnpm reported "Lockfile is up to date" (21 s, 1,469 packages reused). It replaced the bun-built `node_modules`.
+  - Top-level `semver` is now 7.8.5 and `semver/functions/satisfies` resolves. `git status` is clean: no lockfile or `package.json` change. The main checkout's `mobile/` was not touched.
+  - Verified with a one-off Metro web export using the project CLI (`node_modules\.bin\expo export --platform web`, test env, scratch output since deleted): exit 0, 2,941 modules, 4.95 MB bundle. No dev server was started.
+  - Re-validated on the new (pnpm) tree, Windows, bun 1.4.2: mobile `tsc --noEmit` (5.9.3) **0 errors**; `bun test`, each file separately, **34 files, 184 pass / 0 fail**. This matches the earlier bun-tree result.
+  - **Rollback:** `bun install --frozen-lockfile` in `mobile/` restores the bun tree.
+- **Running the web dev server on Windows (from `mobile/`):** `npm run start -- --web`, or `.\node_modules\.bin\expo start --web`. Do not use `npx expo`. The `web` script (`DARK_MODE=class expo start --web`) uses POSIX syntax and fails in cmd/PowerShell; set `$env:DARK_MODE="class"` first if dark-mode classes are needed.
+- **Follow-up (repo change, owner said "don't change the lockfiles yet"):** keep one lockfile for `mobile/`. pnpm is recommended because the releases use it: remove `mobile/bun.lock` and switch the installer.
 - **Not recommended:**
   - Editing `metro.config.js` (marked do-not-change; it would mask the drift).
   - A `semver` override in `package.json` (Babel packages expect semver 6).
 
 ### Next action
-1. Owner installs the APK and runs the 5-step phone checklist. The agent starts the local backend on request and runs the admin steps if asked.
-2. Owner chooses A or B for Products (and whether `payout-structure.tsx` is in scope). Only then edit on `fix/products-upto-amounts-20261213`.
-3. Owner approves the Windows dev-server fix (environment only) and/or the lockfile consolidation.
-4. Payout PR: review, CA tax confirmation, then merge and deploy only with explicit separate authorization.
+1. Owner connects the phone and says "start the phone backend". The agent then starts the local throwaway backend (port 3901, dev OTP) and runs the admin steps if asked. Owner runs the 5-step checklist.
+2. Payout PR: review, CA tax confirmation, then merge and deploy only with explicit separate authorization.
+3. After the payout PR is merged: rebase `fix/products-upto-amounts-20261213` onto `main`, implement the approved Option A plan above with the guard test, then open a PR (no merge or deploy without approval).
+4. Lockfile consolidation (pnpm only): waiting for owner approval. No lockfile or `package.json` change until then.
 
 ---
 
