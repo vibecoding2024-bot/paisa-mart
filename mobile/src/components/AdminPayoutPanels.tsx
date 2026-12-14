@@ -8,8 +8,9 @@ import {
   normalizePayeePhone, parsePercent, parseRupees, phoneKey, validatePayoutConfig,
   type FixedPayoutProduct, type PayoutCalculation, type PayoutCalculationInput, type PayoutConfig, type PayoutProduct, type VehicleCondition,
 } from '@/lib/payout-rules';
+import { formatInr, formatInrPaise } from '@/lib/format-inr';
 
-const AMOUNT = /^(0|[1-9]\d{0,11})(\.\d{1,2})?$/;
+const AMOUNT =/^(0|[1-9]\d{0,11})(\.\d{1,2})?$/;
 const SIGNED_AMOUNT = /^-?(0|[1-9]\d{0,11})(\.\d{1,2})?$/;
 
 const Button = ({ text, onPress, disabled = false }: { text: string; onPress: () => void; disabled?: boolean }) => (
@@ -153,9 +154,9 @@ export function PayoutEntry({ lead }: { lead: Lead }) {
       <Field label={insurance ? 'Referring partner mobile (required)' : 'Partner mobile (optional — default: applicant)'} value={payee} onChange={change(setPayee)} keyboardType="phone-pad" />
       {payeeError ? <Text className="text-amber-400">{payeeError}</Text> : null}
       {preview && <View className="bg-slate-900 rounded-lg p-3 my-2">
-        <Text className="text-slate-300">Preview — {insurance ? 'partner' : 'customer'} payout ₹{formatPaise(preview.customerPaise)} · Paisa-Mart deduction ₹{formatPaise(preview.paisamartPaise)}</Text>
+        <Text className="text-slate-300">Preview — {insurance ? 'partner' : 'customer'} payout {formatInrPaise(preview.customerPaise)} · Paisa-Mart deduction {formatInrPaise(preview.paisamartPaise)}</Text>
         {rateLine(preview) ? <Text className="text-slate-400">{rateLine(preview)}</Text> : null}
-        {preview.fixedPayoutPaise !== null ? <Text className="text-slate-400">Fixed Paisa-Mart payout ₹{formatPaise(preview.fixedPayoutPaise)}</Text> : null}
+        {preview.fixedPayoutPaise !== null ? <Text className="text-slate-400">Fixed Paisa-Mart payout {formatInrPaise(preview.fixedPayoutPaise)}</Text> : null}
       </View>}
       {previewError ? <Text className="text-amber-400">{previewError}</Text> : null}
       {config.isError ? <ErrorText message={'Payout rates could not be loaded: ' + config.error.message} /> : null}
@@ -163,8 +164,8 @@ export function PayoutEntry({ lead }: { lead: Lead }) {
       <Button text="Save payout" disabled={mutation.isPending || !valid} onPress={() => mutation.mutate('save')} />
     </> : null}
     {lead.payout && <>
-      <Text className="text-slate-300">{insurance ? 'Partner' : 'Customer Eligible'} Payout: ₹{lead.payout.customerAmount}</Text>
-      <Text className="text-slate-300">Paisamart Eligible Payout: ₹{lead.payout.paisamartAmount}</Text>
+      <Text className="text-slate-300">{insurance ? 'Partner' : 'Customer Eligible'} Payout: {formatInr(lead.payout.customerAmount)}</Text>
+      <Text className="text-slate-300">Paisamart Eligible Payout: {formatInr(lead.payout.paisamartAmount)}</Text>
       {shownRate ? <Text className="text-slate-400">{shownRate}</Text> : null}
       <Text className="text-slate-400">Paid to: {lead.payout.payeePhone ? 'partner ' + lead.payout.payeePhone : 'applicant'}</Text>
       {(['executive', 'manager'] as const).map(r => <Text key={r} className="text-slate-300">{r === 'executive' ? 'Executive' : 'Manager'}: {lead.payout?.approvals[r] ? 'Approved by ' + lead.payout.approvals[r]!.email : 'Approval pending'}</Text>)}
@@ -213,7 +214,7 @@ export function FinancePanel({ lead }: { lead: Lead }) {
   if (!f) return null;
   const editor = role === 'admin' || role === 'ops';
   const pending = mutation.isPending;
-  const show = (value: string | null) => (value === null ? 'Not entered' : '₹' + value);
+  const show = (value: string | null) => (value === null ? 'Not entered' : formatInr(value));
   const tdsNote = f.tds.value === null ? 'Calculated once the payout is saved.'
     : (f.tds.bound ? 'Fixed at final approval' : 'Preview — the binding TDS is fixed at final approval')
       + ' · ' + f.tds.rate + '% (' + (f.tds.panStatus === 'on_file' ? 'PAN on file' : 'no PAN on file') + ') · FY ' + f.tds.fy
@@ -221,7 +222,7 @@ export function FinancePanel({ lead }: { lead: Lead }) {
   return <View className="mt-3 border-t border-slate-600 pt-3">
     <Text className="text-white font-semibold">Finance (internal — not shown to customers)</Text>
     <FinanceRow label="Commission received" value={show(f.commissionReceived)} editor={editor} pending={pending} resetText="Clear"
-      note={f.commissionReceived === null && f.commissionSuggested ? 'Rule suggests ₹' + f.commissionSuggested + ' — enter what was actually received.' : null}
+      note={f.commissionReceived === null && f.commissionSuggested ? 'Rule suggests ' + formatInr(f.commissionSuggested) + ' — enter what was actually received.' : null}
       onSave={value => mutation.mutate({ commissionReceived: value })} />
     <FinanceRow label="Paisa-Mart revenue" value={show(f.paisamartRevenue.value)} tag={f.paisamartRevenue.value === null ? undefined : f.paisamartRevenue.manual ? 'Manual' : 'Auto: commission − partner payout'}
       editor={editor} pending={pending} signed resetText={f.paisamartRevenue.manual ? 'Use auto' : undefined} onSave={value => mutation.mutate({ paisamartRevenue: value })} />
@@ -367,7 +368,7 @@ export function ReferralPanel() {
   return <View className="bg-slate-800 rounded-xl p-4 my-3">
     <Text className="text-white text-lg font-bold">Referral bonus</Text>
     <Text className="text-slate-400 mb-2">
-      ₹{query.data?.bonusAmount ?? '500.00'} to the referrer after the referee's first Disbursed loan or first Card Activation. Insurance does not qualify.
+      {formatInr(query.data?.bonusAmount ?? '500.00')} to the referrer after the referee's first Disbursed loan or first Card Activation. Insurance does not qualify.
       Cap: {query.data?.yearlyCap ?? 50} per referrer per financial year. Counts toward the referrer's TDS total.
     </Text>
     {editor && <>
@@ -385,9 +386,9 @@ export function ReferralPanel() {
     {query.isError && <ErrorText message={query.error.message} />}
     {query.data?.bonuses.length === 0 && <Text className="text-slate-400 mt-2">No referral bonuses yet.</Text>}
     {query.data?.bonuses.map(bonus => <View key={bonus.id} className="border border-slate-600 rounded-lg p-3 mt-2">
-      <Text className="text-white">₹{bonus.amount} · {bonus.status === 'approved' ? 'Approved' : 'Pending approval'} · FY {bonus.fy}</Text>
+      <Text className="text-white">{formatInr(bonus.amount)} · {bonus.status === 'approved' ? 'Approved' : 'Pending approval'} · FY {bonus.fy}</Text>
       <Text className="text-slate-300">Referrer {bonus.referrerPhone} · referee {bonus.refereePhone} · {bonus.applicationId}</Text>
-      {bonus.tdsAmount !== null && <Text className="text-slate-400">TDS ₹{bonus.tdsAmount}</Text>}
+      {bonus.tdsAmount !== null && <Text className="text-slate-400">TDS {formatInr(bonus.tdsAmount)}</Text>}
       {(['executive', 'manager'] as const).map(r => <Text key={r} className="text-slate-400">{r === 'executive' ? 'Executive' : 'Manager'}: {bonus.approvals[r] ? 'Approved by ' + bonus.approvals[r]!.email : 'Approval pending'}</Text>)}
       {approver && bonus.status === 'pending' && <Button text={'Approve as ' + role}
         disabled={pending || bonus.editedBy === actorId || !!bonus.approvals[role] || Object.values(bonus.approvals).some(a => a?.actorId === actorId)}

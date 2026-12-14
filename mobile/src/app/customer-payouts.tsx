@@ -2,6 +2,7 @@ import { Pressable } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import { Page, Typography as Text, Surface, palette } from '@/components/brand';
 import { useApprovedPayouts } from '@/lib/customer-payout-api';
+import { formatInr } from '@/lib/format-inr';
 import { useUserProfileStore } from '@/lib/user-profile-store';
 export default function CustomerPayouts() {
   const router = useRouter();
@@ -17,7 +18,7 @@ export default function CustomerPayouts() {
     <Pressable disabled={query.isFetching} onPress={() => void query.refetch()} style={{ paddingVertical: 16 }}><Text style={{ color: palette.blue }}>Refresh</Text></Pressable>
     {!signedIn ? <Text accessibilityRole="alert">Please sign in to view your payout details</Text> : query.isFetching ? <Text>Loading payout details…</Text> : query.isError ? <Text accessibilityRole="alert">{query.error.message}</Text> : query.data?.map(item => <Surface key={item.referenceNumber} style={{ padding: 20, marginBottom: 16 }}>
       <Text selectable style={{ fontWeight: '700' }}>{item.referenceNumber}</Text>
-      <Text style={{ color: palette.teal, marginVertical: 12 }}>{item.productType === 'referral-bonus' ? 'Referral bonus' : 'Customer Eligible Payout'}: ₹{item.customerAmount}</Text>
+      <Text style={{ color: palette.teal, marginVertical: 12 }}>{item.productType === 'referral-bonus' ? 'Referral bonus' : 'Customer Eligible Payout'}: {formatInr(item.customerAmount)}</Text>
       {item.customerRatePercent ? <Text style={{ color: palette.muted }}>Payout rate: {item.customerRatePercent}%</Text> : null}
     </Surface>)}
     {signedIn && !query.isFetching && !query.isError && query.data?.length === 0 && <Text>No approved payout details are available.</Text>}

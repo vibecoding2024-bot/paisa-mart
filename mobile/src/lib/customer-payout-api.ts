@@ -6,6 +6,7 @@ import { API_BASE } from './api-base';
 import { CUSTOMER_PRIVATE_QUERY, customerQueryKey } from './customer-private-query';
 import { useUserProfileStore } from './user-profile-store';
 import { withoutReferralBonuses } from './customer-payout-filter';
+import { formatInrPaise } from './format-inr';
 /** productType 'referral-bonus' marks a ₹500 referral bonus; customerRatePercent is present for rate-based payouts only. */
 export type CustomerPayout = { referenceNumber: string; productType: string; customerAmount: string; currency: string; customerRatePercent?: string };
 export async function fetchCustomerPayouts(): Promise<CustomerPayout[]> {
@@ -35,8 +36,5 @@ export function formatPayoutTotal(payouts: CustomerPayout[]): string {
     const m = /^(\d+)(?:\.(\d{1,2}))?$/.exec(String(p.customerAmount).trim());
     if (m) paise += Number(m[1]) * 100 + Number((m[2] ?? '').padEnd(2, '0'));
   }
-  const rupees = String(Math.floor(paise / 100));
-  const last3 = rupees.slice(-3), rest = rupees.slice(0, -3);
-  const grouped = rest ? rest.replace(/\B(?=(\d{2})+(?!\d))/g, ',') + ',' + last3 : last3;
-  return '₹' + grouped + '.' + String(paise % 100).padStart(2, '0');
+  return formatInrPaise(paise);
 }
