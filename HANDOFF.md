@@ -3,7 +3,7 @@
 The payout section below this one still describes the branch accurately. This section records the follow-ups only.
 
 - **Branch:** `feature/payout-updates-20261211`, pushed at `fa8f858`. This HANDOFF commit is **local only (not pushed)**. No merge, deploy, server restart or production/AWS access.
-- **Walkthrough evidence:** the owner said "walkthrough done" and the branch was pushed. The local backend log for that session shows only the agent's setup calls (health, admin login, staff creation): no customer sign-in, application, admin or payout request reached it. The payout flows were therefore **not exercised end to end before the push**. The phone test below is the first end-to-end run.
+- **Walkthrough evidence:** the owner said "walkthrough done" and the branch was pushed. The local backend log for that session shows only the agent's setup calls (health, admin login, staff creation): no customer sign-in, application, admin or payout request reached it. The payout flows were therefore **not exercised end to end before the push**. The first end-to-end run is the local API checklist in section 2a (14 Dec); the owner skipped the phone test.
 
 ### 1. Cleanup — done
 - Deleted the WSL walkthrough copy `~/pm-walkthrough` (1.6 GB) and the throwaway walkthrough database, with its local-only `secrets.env`, `LOGINS.txt` and headless-browser profile (agent scratchpad).
@@ -28,7 +28,33 @@ The payout section below this one still describes the branch accurately. This se
   - `EXPO_PUBLIC_API_URL=http://127.0.0.1:3901` and `EXPO_PUBLIC_TEST_ENV=1`: the app refuses to start if it would talk to production.
 - **Phone reaches the backend over USB:** `adb reverse tcp:3901 tcp:3901`. adb is at `.build-tools/android-sdk/platform-tools/adb.exe`.
 - **Local backend:** not running. Start it only for the phone test, with a fresh throwaway database and dev OTP (the scratchpad `walkthrough/start-backend.sh`). Admin steps (partner, commission, approvals, referral) can be done in the app (Profile → Admin) or by the agent through the local admin API.
-- **Phone test: pending (owner).** The checklist covers the DOB picker, scroll to first error, success toast, Life payout (₹25,000 commission → ₹5,000, rate 20%), and the referral bonus. The bonus should appear only in "My eligible payouts", not in the Home/Earnings totals.
+- **Phone test: SKIPPED by the owner (14 Dec).** The phone never connected over USB (Windows saw it only over Bluetooth). The owner asked for the API checklist below instead. Not covered as a result: the DOB picker, scroll to first error and success toast on a real device (they are covered by `scripts/form-fixes.test.ts` only). The APK is kept for a later device test.
+
+### 2a. Local API checklist + web preview screenshots — PASSED (14 Dec, owner-requested, replaces the phone test)
+- **Where:** fresh throwaway local backend on `127.0.0.1:3901` (dev OTP; payments and SMS unset; SQLite in the agent scratchpad). Worktree `.payout-updates` at `61b3604` (code unchanged since `fa8f858`). Never production.
+- **How:** scratchpad scripts `walkthrough/run-checklist.mjs` (API) and `walkthrough/cdp-shot.mjs` (headless Chrome via DevTools). Customers 9000000002 (applicant) and 9000000001 (partner/referrer) signed in with dev OTP; staff `exec@local.test` (Executive) and `manager@local.test` (Manager) created locally.
+- **Steps:**
+  1. Vehicle loan from 9000000002, New Vehicle → Disbursed (test provider evidence) → payout from disbursed ₹10,00,000 → Executive, then Manager approval.
+  2. Life application from 9000000002 → Policy Issued (test provider approval) → payout from commission received ₹25,000, partner 9000000001 → Executive, then Manager. Finance "commission received" ₹25,000 entered.
+  3. Referral 9000000002 ← 9000000001 → ₹500 bonus (qualifies on the Disbursed Vehicle loan) → Executive, then Manager.
+- **Results (expected = worked out from the default rules; actual = admin finance view and customer API):**
+
+| Item | Payee | Payout exp / act | TDS exp / act | Net payable exp / act | Paisa-Mart revenue exp / act |
+|---|---|---|---|---|---|
+| Vehicle, New, ₹10,00,000 | 9000000002 | ₹4,000 (0.4%) / ₹4,000.00 (0.40%) | ₹0 (FY total ₹4,000 ≤ ₹20,000) / ₹0.00 | ₹4,000 / ₹4,000.00 | Not entered (no commission given) / Not entered |
+| Life, commission ₹25,000 | 9000000001 (partner) | ₹5,000 (20%) / ₹5,000.00 (20.00%) | ₹0 (FY total ₹5,000) / ₹0.00 | ₹5,000 / ₹5,000.00 | ₹20,000 (25,000 − 5,000) / ₹20,000.00 |
+| Referral bonus | 9000000001 | ₹500 / ₹500.00, Approved | ₹0 (FY total ₹5,500) / ₹0.00 | ₹500 / (not shown for bonuses) | n/a |
+| EXTRA, beyond the checklist: Vehicle, Used, ₹20,00,000 | 9000000002 | ₹20,000 (1%) / ₹20,000.00 (1.00%) | ₹4,800 (20% no PAN × FY total ₹24,000) / ₹4,800.00 | ₹15,200 / ₹15,200.00 | Not entered / Not entered |
+
+- **Also verified:**
+  - Both approvals recorded on each item (Executive, then Manager, two different staff).
+  - TDS rate shown 20.00% "no PAN on file", FY 2026-27. The EXTRA case confirms the whole-year catch-up: the earlier ₹4,000 payout keeps TDS ₹0, and the TDS on the full ₹24,000 is taken from the payout that crossed the threshold.
+  - Customer API: 9000000001 sees Life ₹5,000.00 (20.00%) and Referral bonus ₹500.00; 9000000002 sees Vehicle ₹4,000.00 (0.40%). The policyholder (9000000002) gets no Life payout.
+  - Web preview (local export, test env, no production origin in the bundle): partner "My eligible payouts" lists Life ₹5000.00 and Referral bonus ₹500.00; **Home and Earnings totals show ₹5,000.00, excluding the bonus**. Admin Payouts shows payout, approvals, commission, revenue, TDS and net payable for both items, plus the approved bonus.
+- **Not covered:** the PAN-on-file 2% rate end to end (unit-tested in `scripts/payout-rules.test.ts`); real-device form behaviour (see the phone test above).
+- **Minor UI finding (not fixed):** "My eligible payouts" and the admin finance lines show amounts without digit grouping (₹5000.00, ₹25000.00), while Home and Earnings show ₹5,000.00.
+- **Evidence (outside the repo):** `C:\Users\Swetha Anusha\Pictures\CHAITANYA\paisa mart\test-builds\payout-api-check-20261214\`: 8 screenshots (taken before the EXTRA case) and `api-results.json` (no tokens or passwords).
+- **Cleanup done:** backend, web preview server, log watch, phone wait and adb server stopped; ports 3901, 8081, 9333 and 5037 free. Throwaway database, `secrets.env`, `LOGINS.txt`, session tokens, Chrome profile, web build and backend log (dev codes) deleted. Kept: the reusable scripts (no secrets) and the WSL build copy `~/pm-phone-test` for a later device test.
 
 ### 3. Products "Up to" amounts — PLAN APPROVED (14 Dec): Option A, including `payout-structure.tsx`. Still plan only; implement after the payout PR is merged
 - **Owner decision (14 Dec):** Option A; `payout-structure.tsx` is in scope; plan only for now; ship after the payout PR.
@@ -83,8 +109,8 @@ The payout section below this one still describes the branch accurately. This se
   - A `semver` override in `package.json` (Babel packages expect semver 6).
 
 ### Next action
-1. Owner connects the phone and says "start the phone backend". The agent then starts the local throwaway backend (port 3901, dev OTP) and runs the admin steps if asked. Owner runs the 5-step checklist.
-2. Payout PR: review, CA tax confirmation, then merge and deploy only with explicit separate authorization.
+1. Owner reviews the section 2a results and screenshots. The phone test was skipped by the owner. A real-device test stays optional (APK and `~/pm-phone-test` kept).
+2. Payout PR: the owner had said it must not merge until the phone test passes. The owner then replaced the phone test with the API checklist (2a), which passed. Whether that clears the merge gate is the owner's decision. It also needs review and the CA tax confirmation; merge and deploy only with explicit separate authorization.
 3. After the payout PR is merged: rebase `fix/products-upto-amounts-20261213` onto `main`, implement the approved Option A plan above with the guard test, then open a PR (no merge or deploy without approval).
 4. Lockfile consolidation (pnpm only): waiting for owner approval. No lockfile or `package.json` change until then.
 
