@@ -45,9 +45,10 @@ The payout section below this one still describes the branch accurately. This se
   - "Commission Summary — All Products" → "Payout Basis — All Products"; column "Payout / Commission" → "Payout basis".
   - The summary table (L38–48) and the Loans, Insurance and Banking sections (L81–125) use the same wording as Products. Remove the Gold Loans row and bullet (no Gold rule in the new payout config).
   - Insurance note: Health and Motor are calculated on net premium excluding GST; Life on the commission Paisa-Mart receives. Paid after policy issuance and premium realization.
-  - General Conditions, L146 "TDS will be deducted @ 5%… PAN is mandatory." contradicts the new rules. Proposed: "TDS is deducted at 2% (20% if PAN is not provided) once your payouts in a financial year cross ₹20,000." Final wording must match the payout branch and the CA's confirmation.
+  - General Conditions, L146 "TDS will be deducted @ 5%… PAN is mandatory." contradicts the new rules. Proposed: "TDS is deducted at 2% (20% if PAN is not provided) once your payouts in a financial year cross ₹20,000." Final wording must match the payout branch and the CA's confirmation. **On hold until the CA confirms (owner, 14 Dec).**
   - "Last Updated: July 2025" → the ship date.
-  - Unchanged, owner to confirm they are still true: wallet withdrawal charge (2% + GST) and the 45-day payout cycle.
+  - Unchanged, owner to confirm they are still true: wallet withdrawal charge (2% + GST) and the 45-day payout cycle. **Still unconfirmed:** the owner's 14 Dec reply left both as unfilled placeholders.
+  - **Owner, 14 Dec:** keep the Products plan as plan only.
 - **Guard test (new):** a source test that fails if the Products `commission` fields or the Payout structure rows contain "Earn", "up to", a ₹ amount or a percentage.
 - **Out of scope:** `product-store.ts` commission strings (share-card fallback, not displayed), `incentive-store.ts` `COMMISSION_RATES` (unused), and unrelated "up to" text (wallet limits, product features).
 - **Where the amounts come from:**
