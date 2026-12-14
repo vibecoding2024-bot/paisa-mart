@@ -2,7 +2,7 @@
 
 The payout section below this one still describes the branch accurately. This section records the follow-ups only.
 
-- **Branch:** `feature/payout-updates-20261211`, pushed at `fa8f858`. This HANDOFF commit is **local only (not pushed)**. No merge, deploy, server restart or production/AWS access.
+- **Branch:** `feature/payout-updates-20261211`. First pushed at `fa8f858`; pushed again on 14 Dec (owner-approved) with these HANDOFF updates and the amount-format fix. **Not merged, not deployed.** No server restart or production/AWS access.
 - **Walkthrough evidence:** the owner said "walkthrough done" and the branch was pushed. The local backend log for that session shows only the agent's setup calls (health, admin login, staff creation): no customer sign-in, application, admin or payout request reached it. The payout flows were therefore **not exercised end to end before the push**. The first end-to-end run is the local API checklist in section 2a (14 Dec); the owner skipped the phone test.
 
 ### 1. Cleanup — done
@@ -10,7 +10,7 @@ The payout section below this one still describes the branch accurately. This se
 - Ports 3901 and 8081: nothing listening (connections refused).
 
 ### 2. Phone test APK — built and checked
-- **APK:** `C:\Users\Swetha Anusha\Pictures\CHAITANYA\paisa mart\test-builds\payout-updates-fa8f858\PaisaMart-TEST-payout-updates-fa8f858.apk`
+- **APK:** `..\test-builds\payout-updates-fa8f858\PaisaMart-TEST-payout-updates-fa8f858.apk` (the `test-builds` folder beside the main checkout, outside the repo). Kept for a later device test (owner, 14 Dec).
   - 62.8 MB; SHA-256 `d948e1a5b3618c38d4096c3ac590e40eb3977d6d0b31c3ac87ea95961c7cc6ad`.
   - `BUILD_INFO.txt` and `SHA256SUMS.txt` are beside it, outside the repo.
 - **Checked:**
@@ -52,8 +52,12 @@ The payout section below this one still describes the branch accurately. This se
   - Customer API: 9000000001 sees Life ₹5,000.00 (20.00%) and Referral bonus ₹500.00; 9000000002 sees Vehicle ₹4,000.00 (0.40%). The policyholder (9000000002) gets no Life payout.
   - Web preview (local export, test env, no production origin in the bundle): partner "My eligible payouts" lists Life ₹5000.00 and Referral bonus ₹500.00; **Home and Earnings totals show ₹5,000.00, excluding the bonus**. Admin Payouts shows payout, approvals, commission, revenue, TDS and net payable for both items, plus the approved bonus.
 - **Not covered:** the PAN-on-file 2% rate end to end (unit-tested in `scripts/payout-rules.test.ts`); real-device form behaviour (see the phone test above).
-- **Minor UI finding (not fixed):** "My eligible payouts" and the admin finance lines show amounts without digit grouping (₹5000.00, ₹25000.00), while Home and Earnings show ₹5,000.00.
-- **Evidence (outside the repo):** `C:\Users\Swetha Anusha\Pictures\CHAITANYA\paisa mart\test-builds\payout-api-check-20261214\`: 8 screenshots (taken before the EXTRA case) and `api-results.json` (no tokens or passwords).
+- **Minor UI finding — FIXED 14 Dec (owner-requested):** "My eligible payouts" and the admin payout/finance lines showed amounts without digit grouping (₹5000.00, ₹25000.00), while Home and Earnings showed ₹5,000.00.
+  - New display-only helper `mobile/src/lib/format-inr.ts` (`formatInr`, `formatInrPaise`, Indian grouping, keeps a minus sign). Home/Earnings `formatPayoutTotal` now uses it (same output).
+  - Applied to: `customer-payouts.tsx` (payout and referral bonus lines); `AdminPayoutPanels.tsx` (preview, partner/customer and Paisa-Mart payout, finance lines, "Rule suggests", referral bonus amount and TDS); `admin/(dashboard)/home-loans.tsx` (payout line and Payout total card). Input fields and API values stay plain decimals.
+  - Test: `scripts/amount-format.test.ts` (formatter cases, plus a guard that these screens print no raw `₹{amount}` or `'₹' + amount`).
+  - Re-validated (Windows, pnpm tree): mobile `tsc --noEmit` 0 errors; `bun test`, each file separately, **35 files, 189 pass / 0 fail**; ESLint clean on the 5 changed files. Not re-checked in the browser.
+- **Evidence (outside the repo):** `..\test-builds\payout-api-check-20261214\` beside the main checkout: 8 screenshots (taken before the EXTRA case) and `api-results.json` (no tokens or passwords).
 - **Cleanup done:** backend, web preview server, log watch, phone wait and adb server stopped; ports 3901, 8081, 9333 and 5037 free. Throwaway database, `secrets.env`, `LOGINS.txt`, session tokens, Chrome profile, web build and backend log (dev codes) deleted. Kept: the reusable scripts (no secrets) and the WSL build copy `~/pm-phone-test` for a later device test.
 
 ### 3. Products "Up to" amounts — PLAN APPROVED (14 Dec): Option A, including `payout-structure.tsx`. Still plan only; implement after the payout PR is merged
