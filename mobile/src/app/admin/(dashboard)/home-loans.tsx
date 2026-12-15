@@ -8,6 +8,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { fetchAdminHomeLoans, updateHomeLoan, type HomeLoanLead } from '@/lib/home-loan-admin-api';
 import { HOME_LOAN_STAGES, HOME_LOAN_STAGE_LABELS, type HomeLoanStage } from '@/lib/home-loan-stages';
 import { ModalDropdown } from '@/components/ModalDropdown';
+import { parseRupees } from '@/lib/payout-rules';
+import { formatInr, formatInrPaise } from '@/lib/format-inr';
 
 export default function HomeLoanPipeline() {
   const [search, setSearch] = useState<string>('');
@@ -17,6 +19,10 @@ export default function HomeLoanPipeline() {
   const [nextStage, setNextStage] = useState<HomeLoanStage | 'payout'>('new');
   const [payoutVersion, setPayoutVersion] = useState<number | undefined>(undefined);
   const leads = useAdminStore(s => s.leads);
+  const [payoutView, setPayoutView] = useState<boolean>(false);
+  // Payout section (after Rejected): Disbursed home loans, leads moved to Payout, and saved payouts.
+  const payoutLeads = leads.filter(row => row.productType === 'home-loans' && (row.payoutStatus === 'selected' || !!row.payoutEligible || !!row.payout));
+  const payoutTotal = payoutLeads.reduce((sum, row) => sum + (row.payout ? parseRupees(row.payout.customerAmount) : 0), 0);
   const [amount, setAmount] = useState<string>('');
   const [note, setNote] = useState<string>('');
   const client = useQueryClient();
@@ -39,6 +45,17 @@ export default function HomeLoanPipeline() {
     onSuccess: () => { setSelected(null); },
   });
   const open = (lead: HomeLoanLead) => { mutation.reset(); setSelected(lead); setPayoutVersion(leads.find(row => row.id === lead.referenceNumber)?.version); setNextStage(lead.stage); setAmount(lead.loanAmountRequired); setNote(''); };
+  const openPayout = useMutation({
+    mutationFn: async (reference: string) => {
+      const result = await fetchAdminHomeLoans(reference, 1);
+      const match = result.data.find(row => row.referenceNumber === reference);
+      if (!match) throw new Error('Lead not found. Refresh applications and try again.');
+      return match;
+    },
+    onSuccess: lead => open(lead),
+    retry: false,
+  });
+  const approvalsText = (approvals: object) => Object.keys(approvals).length >= 2 ? 'approved' : Object.keys(approvals).length + '/2 approvals';
   const money = (value: string) => '₹' + BigInt(value).toLocaleString('en-IN');
   if (selected) return <ScrollView className="flex-1 bg-slate-900" keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 20 }}>
     <Pressable disabled={mutation.isPending} onPress={() => setSelected(null)} className="py-3"><Text className="text-orange-400">← Back to pipeline</Text></Pressable>
@@ -62,7 +79,12 @@ export default function HomeLoanPipeline() {
   return <ScrollView className="flex-1 bg-slate-900" keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 20, paddingBottom: 40 }}>
     <Text className="text-white text-2xl font-bold">Home Loan Pipeline</Text>
     <Text className="text-slate-400 mt-2 mb-5">Track applications and requested loan amounts at every stage.</Text>
-    <View className="flex-row flex-wrap">{query.data?.summary.map(item => <Pressable key={item.stage} onPress={() => { setStage(item.stage); setPage(1); }} className={`rounded-xl p-4 mb-3 mr-3 border ${stage === item.stage ? 'border-orange-500 bg-slate-800' : 'border-slate-700 bg-slate-800'}`} style={{ minWidth: 150, flexGrow: 1 }}><Text className="text-slate-300">{HOME_LOAN_STAGE_LABELS[item.stage]}</Text><Text className="text-white text-xl font-bold mt-2">{money(item.totalLoanAmount)}</Text><Text className="text-orange-400 mt-1">{item.count} leads</Text></Pressable>)}<View accessibilityLabel="Home loan payout approval information" className="rounded-xl p-4 mb-3 mr-3 border border-slate-700 bg-slate-800" style={{ minWidth: 150, flexGrow: 1 }}><Text className="text-slate-300">Payout</Text><Text className="text-amber-400 mt-2">Manual amounts after Disbursed</Text><Text className="text-slate-400 mt-1">Executive and manager approval required</Text></View></View>
+    <View className="flex-row flex-wrap">{query.data?.summary.map(item => <Pressable key={item.stage} onPress={() => { setStage(item.stage); setPage(1); }} className={`rounded-xl p-4 mb-3 mr-3 border ${stage === item.stage ? 'border-orange-500 bg-slate-800' : 'border-slate-700 bg-slate-800'}`} style={{ minWidth: 150, flexGrow: 1 }}><Text className="text-slate-300">{HOME_LOAN_STAGE_LABELS[item.stage]}</Text><Text className="text-white text-xl font-bold mt-2">{money(item.totalLoanAmount)}</Text><Text className="text-orange-400 mt-1">{item.count} leads</Text></Pressable>)}<Pressable accessibilityRole="button" accessibilityLabel="Home loan payout section" accessibilityState={{ expanded: payoutView }} onPress={() => setPayoutView(value => !value)} className={`rounded-xl p-4 mb-3 mr-3 border ${payoutView ? 'border-orange-500 bg-slate-800' : 'border-slate-700 bg-slate-800'}`} style={{ minWidth: 150, flexGrow: 1 }}><Text className="text-slate-300">Payout</Text><Text className="text-white text-xl font-bold mt-2">{formatInrPaise(payoutTotal)}</Text><Text className="text-orange-400 mt-1">{payoutLeads.length} leads</Text><Text className="text-slate-400 text-xs mt-1">After Disbursed · executive and manager approval</Text></Pressable></View>
+    {payoutView && <View className="bg-slate-800 rounded-xl p-4 mb-3">
+      <Text className="text-white font-bold text-lg mb-2">Payout section</Text>
+      {payoutLeads.length === 0 ? <Text className="text-slate-400">No home loans are at Payout yet. Refresh applications if a lead was just disbursed.</Text> : payoutLeads.map(row => <Pressable key={row.id} disabled={openPayout.isPending} onPress={() => openPayout.mutate(row.id)} className="border border-slate-700 rounded-lg p-3 mb-2"><Text className="text-white font-semibold">{row.userName || 'Home loan applicant'}</Text><Text className="text-slate-300 mt-1">{row.payout ? 'Payout ' + formatInr(row.payout.customerAmount) + ' · ' + approvalsText(row.payout.approvals) : row.payoutStatus === 'selected' ? 'Payout selected · amount not entered' : 'Disbursed · amount not entered'}</Text><Text className="text-slate-400 text-xs mt-1">{row.id}</Text></Pressable>)}
+      {openPayout.isError ? <Text accessibilityRole="alert" className="text-red-400">{openPayout.error.message}</Text> : null}
+    </View>}
     <View className="flex-row justify-between my-3"><Pressable onPress={() => { setStage(undefined); setPage(1); }} className="py-3"><Text className="text-orange-400">Show all stages</Text></Pressable><Pressable onPress={() => void query.refetch()} className="py-3"><Text className="text-orange-400">Refresh</Text></Pressable></View>
     <TextInput accessibilityLabel="Search home loan leads" value={search} onChangeText={value => { setSearch(value); setPage(1); }} maxLength={120} placeholder="Search name, phone or confirmation number" placeholderTextColor="#94A3B8" className="bg-slate-800 rounded-xl p-4 text-white mb-5" />
     {query.isLoading ? <ActivityIndicator color="#FB923C" /> : query.isError ? <Text accessibilityRole="alert" className="text-red-400">{query.error.message}</Text> : <>

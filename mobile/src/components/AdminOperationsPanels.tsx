@@ -3,6 +3,7 @@ import { View, Text, TextInput, Pressable, ScrollView } from "react-native";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { operations } from "@/lib/admin-operations-api";
 import { useAdminStore, type Lead, type AdminRole } from "@/lib/admin-store";
+import { PayoutEntry } from "./AdminPayoutPanels";
 const Button = ({
   text,
   onPress,
@@ -480,44 +481,8 @@ export function SavedDirectory({
 }
 
 
-export function PayoutEntry({ lead }: { lead: Lead }) {
-  const role = useAdminStore(s => s.currentAdmin?.role);
-  const actorId = useAdminStore(s => s.currentAdmin?.id);
-  const refresh = useAdminStore(s => s.refresh);
-  const [customer, setCustomer] = useState<string>(lead.payout?.customerAmount ?? '');
-  const [paisamart, setPaisamart] = useState<string>(lead.payout?.paisamartAmount ?? '');
-  const mutation = useMutation({
-    mutationFn: async (action: 'save' | 'approve') => {
-      await operations('/applications/' + encodeURIComponent(lead.id) + '/payout' + (action === 'approve' ? '/approve' : ''),
-        action === 'save' ? { version: lead.version ?? 0, homeVersion: lead.homeVersion, customerAmount: customer, paisamartAmount: paisamart } : { version: lead.version ?? 0, homeVersion: lead.homeVersion }, action === 'save' ? 'PUT' : 'POST');
-      if (!await refresh()) throw new Error('Saved, but refresh failed. Refresh applications before continuing.');
-    }, retry: false,
-  });
-  if (!role || role === 'viewer' || !['home-loans','business-loans','personal-loans','vehicle-loans','bank-accounts'].includes(lead.productType)) return null;
-  const editor = role === 'admin' || role === 'ops';
-  const approver = role === 'executive' || role === 'manager';
-  const dirty = customer !== (lead.payout?.customerAmount ?? '') || paisamart !== (lead.payout?.paisamartAmount ?? '');
-  const valid = [customer, paisamart].every(v => /^(0|[1-9]\d{0,11})(\.\d{1,2})?$/.test(v));
-  return <View className="my-3 border border-slate-600 rounded-xl p-3">
-    <Text className="text-white font-semibold">Eligible payout</Text>
-    {!lead.payoutEligible && <Text className="text-slate-400">Available after {lead.productType === 'bank-accounts' ? 'Account Activation' : 'Disbursed'}.</Text>}
-    {editor && lead.payoutEligible ? <>
-      <Field label="Customer Eligible Payout (₹)" value={customer} onChange={setCustomer} />
-      <Field label="Paisamart Eligible Payout (₹)" value={paisamart} onChange={setPaisamart} />
-      <Text className="text-slate-400">Enter both amounts manually. Saving resets both approvals.</Text>
-      <Button text="Save payout amounts" disabled={mutation.isPending || !valid} onPress={() => mutation.mutate('save')} />
-    </> : lead.payout ? <>
-      <Text className="text-slate-300">Customer Eligible Payout: ₹{lead.payout.customerAmount}</Text>
-      <Text className="text-slate-300">Paisamart Eligible Payout: ₹{lead.payout.paisamartAmount}</Text>
-    </> : null}
-    {lead.payout && <>
-      {(['executive', 'manager'] as const).map(r => <Text key={r} className="text-slate-300">{r === 'executive' ? 'Executive' : 'Manager'}: {lead.payout?.approvals[r] ? 'Approved by ' + lead.payout.approvals[r]!.email : 'Approval pending'}</Text>)}
-      <Text className="text-slate-400">Only the applicant's amount is shared after both approvals. Paisamart's amount stays internal.</Text>
-      {approver && <Button text={'Approve as ' + role} disabled={mutation.isPending || !lead.payoutEligible || dirty || lead.payout.editedBy === actorId || !!lead.payout.approvals[role]} onPress={() => mutation.mutate('approve')} />}
-    </>}
-    {mutation.isError && <Text accessibilityRole="alert" className="text-red-400">{mutation.error.message}</Text>}
-  </View>;
-}
+// The payout editor (all 10 payout products, finance fields) lives in AdminPayoutPanels; re-exported for existing imports.
+export { PayoutEntry };
 
 export function PayoutReviewList() {
   const leads = useAdminStore(s => s.leads);

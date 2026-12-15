@@ -1,3 +1,4 @@
+import { FormErrorSummary, useErrorScroll } from '@/components/FormErrorSummary';
 import ApplicationSaved from '@/components/ApplicationSaved';
 import { useState, useRef } from 'react';
 import {
@@ -158,6 +159,7 @@ export default function BusinessLoansDetailsScreen() {
   const [loanPurpose, setLoanPurpose] = useState('');
   const [otherText, setOtherText] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const { scrollRef, topRef, fieldRef, scrollToFirstError } = useErrorScroll();
   const [submitError, setSubmitError] = useState('');
   const [savedReference, setSavedReference] = useState<string | null>(null);
   const submitting = useRef(false);
@@ -192,6 +194,7 @@ export default function BusinessLoansDetailsScreen() {
       newErrors.otherText = 'Please describe your loan purpose';
     }
     setErrors(newErrors);
+    if (Object.keys(newErrors).length) scrollToFirstError(newErrors);
     return Object.keys(newErrors).length === 0;
   };
 
@@ -284,11 +287,13 @@ export default function BusinessLoansDetailsScreen() {
           keyboardVerticalOffset={0}
         >
           <ScrollView
+            ref={scrollRef}
             style={{ flex: 1 }}
             contentContainerStyle={{ padding: 16, paddingBottom: 32 }}
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
           >
+            <View ref={topRef} collapsable={false} />
             {/* Intro Card */}
             <Animated.View
               entering={FadeInDown.delay(50).springify()}
@@ -323,6 +328,7 @@ export default function BusinessLoansDetailsScreen() {
 
             {/* Field A: Business Type */}
             <Animated.View entering={FadeInDown.delay(100).springify()}>
+              <View ref={fieldRef('businessType')} collapsable={false} />
               <Dropdown
                 label="Business Type"
                 value={businessType}
@@ -335,6 +341,7 @@ export default function BusinessLoansDetailsScreen() {
               />
             </Animated.View>
 
+            <View ref={fieldRef('loanAmount')} collapsable={false} />
             {/* Field B: Loan Amount */}
             <Animated.View entering={FadeInDown.delay(150).springify()} style={{ marginBottom: 20 }}>
               <Text style={{ color: '#374151', fontWeight: '600', fontSize: 14, marginBottom: 8 }}>
@@ -372,6 +379,7 @@ export default function BusinessLoansDetailsScreen() {
 
             {/* Field C: Loan Purpose */}
             <Animated.View entering={FadeInDown.delay(200).springify()}>
+              <View ref={fieldRef('loanPurpose')} collapsable={false} />
               <Dropdown
                 label="Purpose of Loan"
                 value={loanPurpose}
@@ -385,6 +393,7 @@ export default function BusinessLoansDetailsScreen() {
               />
             </Animated.View>
 
+            <View ref={fieldRef('otherText')} collapsable={false} />
             {/* Other text input */}
             {loanPurpose === 'Other' && (
               <Animated.View entering={FadeInDown.duration(200)} style={{ marginBottom: 20, marginTop: -8 }}>
@@ -418,6 +427,7 @@ export default function BusinessLoansDetailsScreen() {
             )}
 
             <Animated.View entering={FadeInDown.delay(240).springify()}>
+              <View ref={fieldRef('fullName')} collapsable={false} />
               <FormField
                 label="Full Name"
                 placeholder="Enter full name"
@@ -428,6 +438,7 @@ export default function BusinessLoansDetailsScreen() {
                 }}
                 error={errors.fullName}
               />
+              <View ref={fieldRef('mobileNumber')} collapsable={false} />
               <FormField
                 label="Mobile Number"
                 placeholder="Enter 10-digit mobile number"
@@ -439,6 +450,7 @@ export default function BusinessLoansDetailsScreen() {
                 }}
                 error={errors.mobileNumber}
               />
+              <View ref={fieldRef('cibil')} collapsable={false} />
               <FormField
                 label="CIBIL Score"
                 placeholder="Enter CIBIL score"
@@ -450,6 +462,7 @@ export default function BusinessLoansDetailsScreen() {
                 }}
                 error={errors.cibil}
               />
+              <View ref={fieldRef('dateOfBirth')} collapsable={false} />
               <BirthDatePicker
                 value={dateOfBirth}
                 onChange={(val) => {
@@ -458,6 +471,7 @@ export default function BusinessLoansDetailsScreen() {
                 }}
                 error={errors.dateOfBirth}
               />
+              <View ref={fieldRef('city')} collapsable={false} />
               <FormField
                 label="City"
                 placeholder="Enter city"
@@ -468,11 +482,13 @@ export default function BusinessLoansDetailsScreen() {
                 }}
                 error={errors.city}
               />
+              <View ref={fieldRef('state')} collapsable={false} />
               <StateDropdown
                 value={state}
                 onSelect={(val) => { setState(val); setErrors((e) => ({ ...e, state: '' })); }}
                 error={errors.state}
               />
+              <View ref={fieldRef('monthlyIncome')} collapsable={false} />
               <FormField
                 label="Monthly Income"
                 placeholder="Enter monthly income"
@@ -485,6 +501,7 @@ export default function BusinessLoansDetailsScreen() {
                 }}
                 error={errors.monthlyIncome}
               />
+              <View ref={fieldRef('existingEmi')} collapsable={false} />
               <FormField
                 label="Existing EMI"
                 placeholder="Enter existing EMI"
@@ -512,6 +529,7 @@ export default function BusinessLoansDetailsScreen() {
               borderTopColor: '#F3F4F6',
             }}
           >
+            <FormErrorSummary errors={errors} />
             {submitError ? (
               <Text
                 style={{

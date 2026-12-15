@@ -1,6 +1,7 @@
 import { submitDurableApplication } from './service-submission';
 import { ServiceSubmissionError } from './service-application-api';
 import { API_BASE } from './api-base';
+import { fetchJsonWithTimeout } from './request-timeout';
 export type VehicleLoanSubmission = {
   full_name: string;
   cibil: string;
@@ -35,12 +36,11 @@ export async function submitVehicleLoanLead(payload: VehicleLoanSubmission) {
       source: 'vehicle-loans-details',
     };
   return submitDurableApplication('vehicle-loans', input, async key => {
-  const response = await fetch(`${BACKEND_URL.replace(/\/$/, '')}/api/vehicle-loans/leads`, {
+  const { response, body } = await fetchJsonWithTimeout(`${BACKEND_URL.replace(/\/$/, '')}/api/vehicle-loans/leads`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
     body: JSON.stringify(input),
   });
-  const body = await response.json().catch(() => null);
   if (!response.ok || body?.success !== true || typeof body.data?.id !== 'string' || !body.data.id) {
     throw new ServiceSubmissionError(body?.message || 'Could not submit vehicle loan details', response.status);
   }

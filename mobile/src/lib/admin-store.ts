@@ -3,6 +3,7 @@ import { operations, operationsSnapshot } from "./admin-operations-api";
 import { adminLogin } from "./home-loan-admin-api";
 import { create } from "zustand";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import type { PayoutCalculation, PayoutCalculationInput } from "./payout-rules";
 
 // Types
 export type AdminRole = "admin" | "ops" | "viewer" | "executive" | "manager";
@@ -52,13 +53,29 @@ export type ProductCategory =
   | "recharge-bills"
   | "travel-tickets";
 
+/** Finance fields beside a payout: auto-filled, admin-editable, never part of payout approval. Null = "not entered". */
+export interface LeadFinance {
+  commissionReceived: string | null;
+  commissionSuggested: string | null;
+  paisamartRevenue: { value: string | null; manual: boolean };
+  tds: { value: string | null; manual: boolean; bound: boolean; rate: string | null; panStatus: "on_file" | "missing" | null; fy: string | null };
+  netPayable: { value: string | null; manual: boolean };
+  payeePhone: string | null;
+}
+
 export interface Lead {
   payoutStatus?: 'selected' | null;
   payoutEligible?: boolean;
   payout?: {
     customerAmount: string; paisamartAmount: string; revision: number; editedBy: string;
     approvals: Partial<Record<'executive' | 'manager', { actorId: string; email: string; at: string; revision: number }>>;
+    /** Referring partner who receives the payout (always set for insurance). */
+    payeePhone?: string;
+    /** Rule inputs and result saved with the payout (absent for manual and legacy entries). */
+    calculation?: PayoutCalculation & { inputs: PayoutCalculationInput; configVersion: number };
   } | null;
+  /** Admin finance view (absent for viewers). Null values mean "not entered". */
+  finance?: LeadFinance;
   version?: number;
   homeStage?: string;
   homeVersion?: number;

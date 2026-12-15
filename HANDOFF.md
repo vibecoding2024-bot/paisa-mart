@@ -1,4 +1,250 @@
-# HANDOFF — Customer Home: "Invite a friend" removed (26 Nov 2026) — CURRENT STATE
+# HANDOFF — Follow-ups after the push (13 Dec 2026, updated 14 Dec) — CURRENT STATE
+
+The payout section below this one still describes the branch accurately. This section records the follow-ups only.
+
+- **Branch:** `feature/payout-updates-20261211`. First pushed at `fa8f858`; pushed again on 14 Dec (owner-approved) with these HANDOFF updates and the amount-format fix. **Not merged, not deployed.** No server restart or production/AWS access.
+- **Walkthrough evidence:** the owner said "walkthrough done" and the branch was pushed. The local backend log for that session shows only the agent's setup calls (health, admin login, staff creation): no customer sign-in, application, admin or payout request reached it. The payout flows were therefore **not exercised end to end before the push**. The first end-to-end run is the local API checklist in section 2a (14 Dec); the owner skipped the phone test.
+
+### 1. Cleanup — done
+- Deleted the WSL walkthrough copy `~/pm-walkthrough` (1.6 GB) and the throwaway walkthrough database, with its local-only `secrets.env`, `LOGINS.txt` and headless-browser profile (agent scratchpad).
+- Ports 3901 and 8081: nothing listening (connections refused).
+
+### 2. Phone test APK — built and checked
+- **APK:** `..\test-builds\payout-updates-fa8f858\PaisaMart-TEST-payout-updates-fa8f858.apk` (the `test-builds` folder beside the main checkout, outside the repo). Kept for a later device test (owner, 14 Dec).
+  - 62.8 MB; SHA-256 `d948e1a5b3618c38d4096c3ac590e40eb3977d6d0b31c3ac87ea95961c7cc6ad`.
+  - `BUILD_INFO.txt` and `SHA256SUMS.txt` are beside it, outside the repo.
+- **Checked:**
+  - Gradle `BUILD SUCCESSFUL` (8m 26s). Package `com.paisamart.app.test`, label "PM Test", arm64-v8a.
+  - Signed with the Android debug key (`CN=Android Debug`), not the Play upload key. Cleartext flag present.
+  - The bundle contains `http://127.0.0.1:3901` and the production guard; the production origin appears once, only as the guarded default.
+  - "Net payable", the success sentence and "Referral bonus" are present.
+- **Note:** the first run stopped at the agent's own post-build check (`grep -q` under `pipefail`). The checks were rerun on the same APK and pass; the script is fixed.
+- **Build method:** `build-phone-apk.sh` (agent scratchpad), based on the tracked `docs/play-store-remediation-20261122/wsl-build.sh`:
+  - WSL clean clone at `fa8f858`; `pnpm install --frozen-lockfile`; `expo prebuild --clean`; `assembleRelease` for arm64-v8a, debug-signed.
+  - JDK 17 and the Android SDK are the existing ones in `~/pm-play` (used read-only).
+- **Test-only changes, in the build copy only (never committed):**
+  - applicationId `com.paisamart.app.test`, label "PM Test", so it installs beside the real app.
+  - `usesCleartextTraffic` for the local HTTP backend.
+  - `EXPO_PUBLIC_API_URL=http://127.0.0.1:3901` and `EXPO_PUBLIC_TEST_ENV=1`: the app refuses to start if it would talk to production.
+- **Phone reaches the backend over USB:** `adb reverse tcp:3901 tcp:3901`. adb is at `.build-tools/android-sdk/platform-tools/adb.exe`.
+- **Local backend:** not running. Start it only for the phone test, with a fresh throwaway database and dev OTP (the scratchpad `walkthrough/start-backend.sh`). Admin steps (partner, commission, approvals, referral) can be done in the app (Profile → Admin) or by the agent through the local admin API.
+- **Phone test: SKIPPED by the owner (14 Dec).** The phone never connected over USB (Windows saw it only over Bluetooth). The owner asked for the API checklist below instead. Not covered as a result: the DOB picker, scroll to first error and success toast on a real device (they are covered by `scripts/form-fixes.test.ts` only). The APK is kept for a later device test.
+
+### 2a. Local API checklist + web preview screenshots — PASSED (14 Dec, owner-requested, replaces the phone test)
+- **Where:** fresh throwaway local backend on `127.0.0.1:3901` (dev OTP; payments and SMS unset; SQLite in the agent scratchpad). Worktree `.payout-updates` at `61b3604` (code unchanged since `fa8f858`). Never production.
+- **How:** scratchpad scripts `walkthrough/run-checklist.mjs` (API) and `walkthrough/cdp-shot.mjs` (headless Chrome via DevTools). Customers 9000000002 (applicant) and 9000000001 (partner/referrer) signed in with dev OTP; staff `exec@local.test` (Executive) and `manager@local.test` (Manager) created locally.
+- **Steps:**
+  1. Vehicle loan from 9000000002, New Vehicle → Disbursed (test provider evidence) → payout from disbursed ₹10,00,000 → Executive, then Manager approval.
+  2. Life application from 9000000002 → Policy Issued (test provider approval) → payout from commission received ₹25,000, partner 9000000001 → Executive, then Manager. Finance "commission received" ₹25,000 entered.
+  3. Referral 9000000002 ← 9000000001 → ₹500 bonus (qualifies on the Disbursed Vehicle loan) → Executive, then Manager.
+- **Results (expected = worked out from the default rules; actual = admin finance view and customer API):**
+
+| Item | Payee | Payout exp / act | TDS exp / act | Net payable exp / act | Paisa-Mart revenue exp / act |
+|---|---|---|---|---|---|
+| Vehicle, New, ₹10,00,000 | 9000000002 | ₹4,000 (0.4%) / ₹4,000.00 (0.40%) | ₹0 (FY total ₹4,000 ≤ ₹20,000) / ₹0.00 | ₹4,000 / ₹4,000.00 | Not entered (no commission given) / Not entered |
+| Life, commission ₹25,000 | 9000000001 (partner) | ₹5,000 (20%) / ₹5,000.00 (20.00%) | ₹0 (FY total ₹5,000) / ₹0.00 | ₹5,000 / ₹5,000.00 | ₹20,000 (25,000 − 5,000) / ₹20,000.00 |
+| Referral bonus | 9000000001 | ₹500 / ₹500.00, Approved | ₹0 (FY total ₹5,500) / ₹0.00 | ₹500 / (not shown for bonuses) | n/a |
+| EXTRA, beyond the checklist: Vehicle, Used, ₹20,00,000 | 9000000002 | ₹20,000 (1%) / ₹20,000.00 (1.00%) | ₹4,800 (20% no PAN × FY total ₹24,000) / ₹4,800.00 | ₹15,200 / ₹15,200.00 | Not entered / Not entered |
+
+- **Also verified:**
+  - Both approvals recorded on each item (Executive, then Manager, two different staff).
+  - TDS rate shown 20.00% "no PAN on file", FY 2026-27. The EXTRA case confirms the whole-year catch-up: the earlier ₹4,000 payout keeps TDS ₹0, and the TDS on the full ₹24,000 is taken from the payout that crossed the threshold.
+  - Customer API: 9000000001 sees Life ₹5,000.00 (20.00%) and Referral bonus ₹500.00; 9000000002 sees Vehicle ₹4,000.00 (0.40%). The policyholder (9000000002) gets no Life payout.
+  - Web preview (local export, test env, no production origin in the bundle): partner "My eligible payouts" lists Life ₹5000.00 and Referral bonus ₹500.00; **Home and Earnings totals show ₹5,000.00, excluding the bonus**. Admin Payouts shows payout, approvals, commission, revenue, TDS and net payable for both items, plus the approved bonus.
+- **Not covered:** the PAN-on-file 2% rate end to end (unit-tested in `scripts/payout-rules.test.ts`); real-device form behaviour (see the phone test above).
+- **Minor UI finding — FIXED 14 Dec (owner-requested):** "My eligible payouts" and the admin payout/finance lines showed amounts without digit grouping (₹5000.00, ₹25000.00), while Home and Earnings showed ₹5,000.00.
+  - New display-only helper `mobile/src/lib/format-inr.ts` (`formatInr`, `formatInrPaise`, Indian grouping, keeps a minus sign). Home/Earnings `formatPayoutTotal` now uses it (same output).
+  - Applied to: `customer-payouts.tsx` (payout and referral bonus lines); `AdminPayoutPanels.tsx` (preview, partner/customer and Paisa-Mart payout, finance lines, "Rule suggests", referral bonus amount and TDS); `admin/(dashboard)/home-loans.tsx` (payout line and Payout total card). Input fields and API values stay plain decimals.
+  - Test: `scripts/amount-format.test.ts` (formatter cases, plus a guard that these screens print no raw `₹{amount}` or `'₹' + amount`).
+  - Re-validated (Windows, pnpm tree): mobile `tsc --noEmit` 0 errors; `bun test`, each file separately, **35 files, 189 pass / 0 fail**; ESLint clean on the 5 changed files. Not re-checked in the browser.
+- **Evidence (outside the repo):** `..\test-builds\payout-api-check-20261214\` beside the main checkout: 8 screenshots (taken before the EXTRA case) and `api-results.json` (no tokens or passwords).
+- **Cleanup done:** backend, web preview server, log watch, phone wait and adb server stopped; ports 3901, 8081, 9333 and 5037 free. Throwaway database, `secrets.env`, `LOGINS.txt`, session tokens, Chrome profile, web build and backend log (dev codes) deleted. Kept: the reusable scripts (no secrets) and the WSL build copy `~/pm-phone-test` for a later device test.
+
+### 3. Products "Up to" amounts — PLAN APPROVED (14 Dec): Option A, including `payout-structure.tsx`. Still plan only; implement after the payout PR is merged
+- **Owner decision (14 Dec):** Option A; `payout-structure.tsx` is in scope; plan only for now; ship after the payout PR.
+- **Branch:** `fix/products-upto-amounts-20261213`, created from `origin/main` `96ad348` in worktree `.products-upto`. No commits, no edits. When the payout PR is merged, rebase it onto the new `main` first.
+- **Approved plan, Products (`mobile/src/app/(tabs)/products.tsx`):**
+  - Card label "Potential commission" (L1091) → "Payout basis".
+  - Replace each `commission` string, with no amount and no "Earn"/"up to":
+    - Credit Cards → "Fixed payout per approved card". Bank Accounts → "Fixed payout per account opened".
+    - Home, Personal, Business Loans → "Payout after disbursal".
+    - Insta Loans → "Share of net disbursed amount". Vehicle Loans → "Share of disbursed amount (new or used)".
+    - Health, Motor → "Share of net premium (excl. GST)". Life → "Share of the commission Paisa-Mart receives".
+    - Gold, Real Estate (hidden behind flags) → no payout line.
+- **Approved plan, Payout structure (`mobile/src/app/payout-structure.tsx`):**
+  - "Commission Summary — All Products" → "Payout Basis — All Products"; column "Payout / Commission" → "Payout basis".
+  - The summary table (L38–48) and the Loans, Insurance and Banking sections (L81–125) use the same wording as Products. Remove the Gold Loans row and bullet (no Gold rule in the new payout config).
+  - Insurance note: Health and Motor are calculated on net premium excluding GST; Life on the commission Paisa-Mart receives. Paid after policy issuance and premium realization.
+  - General Conditions, L146 "TDS will be deducted @ 5%… PAN is mandatory." contradicts the new rules. Proposed: "TDS is deducted at 2% (20% if PAN is not provided) once your payouts in a financial year cross ₹20,000." Final wording must match the payout branch and the CA's confirmation. **On hold until the CA confirms (owner, 14 Dec).**
+  - "Last Updated: July 2025" → the ship date.
+  - **Confirmed by the owner (14 Dec), keep unchanged:** wallet withdrawal charge "2% + GST" and payout cycle "45 days from disbursement/policy issuance date".
+  - **Owner, 14 Dec:** keep the Products plan as plan only.
+- **Guard test (new):** a source test that fails if the Products `commission` fields or the Payout structure rows contain "Earn", "up to", a ₹ amount or a percentage.
+- **Out of scope:** `product-store.ts` commission strings (share-card fallback, not displayed), `incentive-store.ts` `COMMISSION_RATES` (unused), and unrelated "up to" text (wallet limits, product features).
+- **Where the amounts come from:**
+  - Hard-coded `commission` strings in `mobile/src/app/(tabs)/products.tsx` (L104–468), shown on every partner card as "Potential commission".
+    - Credit Cards: "Earn up to ₹1,500–₹4,000" (12 cards). Bank Accounts: "Earn up to ₹600" (2).
+    - Home loans: "up to 1.5%" (51). Personal: "up to 2.5%" (51). Business: "2.5%" (51). Insta: "up to 3.5%" (13). Vehicle: "up to 2.5%" (10).
+    - Health: "up to 15%" (6). Life: "up to 20%" (8). Motor: "up to 30%" (18).
+    - Gold: "0.7%" (6; hidden, flag off). Real Estate: "up to 20%" (8; hidden, flag off).
+  - The same kind of outdated values are on `mobile/src/app/payout-structure.tsx` (Profile → Payout structure, 20 lines), and they also disagree with Products: Personal 2% vs 2.5%, Motor 20% vs 30%.
+  - Not displayed: `product-store.ts` `commission` strings (passed to the share card, never rendered) and `incentive-store.ts` `COMMISSION_RATES` (unused).
+- **Why Option A (chosen over B, which would show the default rates):** rates are admin-editable now, so fixed numbers would drift again, and amounts read as earnings claims (Play risk).
+- **Sequencing:** ship after the payout PR, because the rules exist only on that branch.
+
+### 4. Windows dev-server (`semver/functions/satisfies`) — FIXED in `.payout-updates/mobile` (environment only, 14 Dec); lockfile consolidation NOT approved yet
+- **Cause, step by step:**
+  - Reanimated 4.3.0 statically imports `scripts/validate-worklets-version.js` (via `NativeReanimated.js`/`JSReanimated.js` → `workletsVersion.js`), which requires `semver/functions/satisfies` (semver ≥7).
+  - `metro.config.js` sets `disableHierarchicalLookup: true`, so Metro resolves `semver` only from `mobile/node_modules` (and root `node_modules`), never from the package's nested `node_modules`.
+  - Windows installs use `mobile/bun.lock` (via `deployment/requirements/install_dependencies.py`), which hoists **semver 6.3.1** to the top. 7.7.3 is nested under reanimated, out of Metro's reach, and 6.3.1 has no `functions/` folder.
+  - WSL, the Play AAB and web release builds use `mobile/pnpm-lock.yaml` (`nodeLinker: hoisted`), which hoists **semver 7.8.5**, so they work.
+- **The two lockfiles have drifted:** `bun.lock` was last changed 5 Nov (`5255a85`), `pnpm-lock.yaml` 15 Oct (`9594380`). Local tests, typecheck and lint run on the bun tree, while shipped builds use the pnpm tree.
+- **Second cause, found while verifying:** on this PC `npx expo` runs a cached **Expo CLI 56.1.16**, not the project's **54.0.15** (`mobile/node_modules/.bin/expo` → 54.0.15). That CLI fails with "As of SDK 56, expo-router is no longer compatible with react-navigation". Use the project's CLI instead of `npx expo`.
+- **Applied, owner-approved 14 Dec (environment only, no repo change):**
+  - In `.payout-updates/mobile`: `CI=true npx pnpm@10.28.2 install --frozen-lockfile --config.confirmModulesPurge=false`. pnpm reported "Lockfile is up to date" (21 s, 1,469 packages reused). It replaced the bun-built `node_modules`.
+  - Top-level `semver` is now 7.8.5 and `semver/functions/satisfies` resolves. `git status` is clean: no lockfile or `package.json` change. The main checkout's `mobile/` was not touched.
+  - Verified with a one-off Metro web export using the project CLI (`node_modules\.bin\expo export --platform web`, test env, scratch output since deleted): exit 0, 2,941 modules, 4.95 MB bundle. No dev server was started.
+  - Re-validated on the new (pnpm) tree, Windows, bun 1.4.2: mobile `tsc --noEmit` (5.9.3) **0 errors**; `bun test`, each file separately, **34 files, 184 pass / 0 fail**. This matches the earlier bun-tree result.
+  - **Rollback:** `bun install --frozen-lockfile` in `mobile/` restores the bun tree.
+- **Running the web dev server on Windows (from `mobile/`):** `npm run start -- --web`, or `.\node_modules\.bin\expo start --web`. Do not use `npx expo`. The `web` script (`DARK_MODE=class expo start --web`) uses POSIX syntax and fails in cmd/PowerShell; set `$env:DARK_MODE="class"` first if dark-mode classes are needed.
+- **Follow-up (repo change, owner said "don't change the lockfiles yet"):** keep one lockfile for `mobile/`. pnpm is recommended because the releases use it: remove `mobile/bun.lock` and switch the installer.
+- **Not recommended:**
+  - Editing `metro.config.js` (marked do-not-change; it would mask the drift).
+  - A `semver` override in `package.json` (Babel packages expect semver 6).
+
+### Next action
+1. Owner reviews the section 2a results and screenshots. The phone test was skipped by the owner. A real-device test stays optional (APK and `~/pm-phone-test` kept).
+2. Payout PR: the owner had said it must not merge until the phone test passes. The owner then replaced the phone test with the API checklist (2a), which passed. Whether that clears the merge gate is the owner's decision. It also needs review and the CA tax confirmation; merge and deploy only with explicit separate authorization.
+3. After the payout PR is merged: rebase `fix/products-upto-amounts-20261213` onto `main`, implement the approved Option A plan above with the guard test, then open a PR (no merge or deploy without approval).
+4. Lockfile consolidation (pnpm only): waiting for owner approval. No lockfile or `package.json` change until then.
+
+---
+
+# HANDOFF — Payout rules, TDS, finance fields, referral bonus and form fixes (13 Dec 2026) — CURRENT STATE
+
+- **Branch:** `feature/payout-updates-20261211`, worktree `.payout-updates`, based on `origin/main` `96ad348` (PR #12 merge).
+- **Commits:** `98995f9` (backend + shared rules), `c9b93f6` (admin UI), `38dc0c8` (form fixes), `304edc3` (docs), `a48f5de` (referral bonuses excluded from Home/Earnings totals), then HANDOFF updates. **Pushed to origin on 13 Dec 2026, after the owner's local walkthrough, at the owner's request. The owner opens the PR (`gh` is not installed). No merge, deploy, restart or AWS/production access.**
+- Dependencies were installed with the tracked frozen installer (`deployment/requirements/install_dependencies.py`). Lockfiles are byte-identical and no `node_modules` is tracked.
+
+### What was built
+- **Shared rules** (`backend/src/lib/payout-rules.ts`, a byte-identical copy in `mobile/src/lib/`): pure functions, integer paise, basis points, half-up rounding to 1 paisa.
+  - Fixed payouts: Bank ₹250, Home ₹300, Personal and Business ₹1,500 each. The customer amount is the entered amount minus the fixed payout (PDF wording).
+  - Rate payouts: Insta 2% − 0.40%; Health 15% − 5%; Motor slabs (≤15 → 5, ≤20 → 7, ≤30 → 8, >30 → 10).
+  - Vehicle Loan: New 0.4% / Used 1% of the disbursed amount. The condition comes from the application.
+  - Life Insurance: partner share 20% of the commission received; admin deduction 0%.
+  - Credit Cards: entered manually.
+  - TDS: 2%, or 20% without a PAN on file. No TDS until the payee's financial-year total (1 Apr–31 Mar, IST) passes ₹20,000. Then whole-year catch-up, capped at the current payout; any balance is withheld from the next payout.
+  - Referral cap check.
+- **Rates are admin-editable:** stored in `admin_payout_config`, versioned and audited (`payout_config_update`). Saved payouts keep the rates they were calculated with.
+- **Payout entry, all 10 products:** the client sends the inputs and the server recalculates the amounts.
+  - Insurance pays only a referring partner (`payeePhone`, required, must differ from the policyholder's number).
+  - Loans and cards pay the applicant unless a partner number is entered.
+  - Dual approval (Executive + Manager) is unchanged and applies to the Customer Payout only.
+- **Binding TDS:** computed at final approval, in the same transaction that writes the `payout_tds_ledger` row.
+  - A manual TDS override is stored in the ledger with `tds_manual = 1`.
+  - Rows whose approvals become invalid are reversed: `superseded` or `approval_no_longer_valid`.
+  - The TDS shown at entry is only a preview.
+- **Finance fields** (beside the payout, no dual approval, admin/ops only, audited as `payout_finance_update`):
+  - Commission received: entered by admin.
+  - Paisa-Mart revenue = commission − partner payout, before TDS.
+  - Net payable = payout − TDS.
+  - Each field is auto-filled and admin-editable. "Use auto" returns a field to its automatic value. Null shows "Not entered", never 0.
+- **Referral bonus:**
+  - An admin records the link (`referral_links`).
+  - A ₹500 bonus (`referral_bonuses`) can be created on the referee's first Disbursed loan or Card Activation; insurance does not qualify.
+  - Executive + Manager approval; the bonus counts toward the referrer's TDS ledger.
+  - Cap: 50 per referrer per financial year (editable).
+  - Approved bonuses appear in the referrer's "My eligible payouts" as "Referral bonus".
+  - Referral bonuses are excluded from the Home and Earnings totals and the Earnings list (owner decision, 13 Dec 2026). `useApprovedPayouts()` filters them out by default; only "My eligible payouts" opts in with `{ includeReferralBonuses: true }`.
+- **PAN:** only its status (on file / missing) is read, from `user_profiles` over a read-only connection. The PAN value is never returned, logged or audited (tested).
+- **Admin UI** (`mobile/src/components/AdminPayoutPanels.tsx`):
+  - Payout editor with a live preview, plus the finance panel.
+  - Settings → Config: payout rates, editable by admin only.
+  - Payouts tab: referral panel.
+  - Home Loan pipeline: the Payout box after Rejected opens a Payout list.
+- **Customer:** "My eligible payouts" shows the payout rate for rate-based payouts and labels referral bonuses.
+- **Form fixes:**
+  - DOB picker: inline year and month lists in the one calendar modal. The nested `ModalDropdown` modals were the cause of the picker not opening.
+  - A shared 30-second timeout for the Vehicle, Business, Life and service clients, so a hung request releases the submit lock.
+  - Vehicle, Business, Personal and Home forms: an error summary next to Submit, and a scroll to the first invalid field.
+  - Success toast with the exact text "Details submitted successfully. We will contact you shortly."
+- **Database:** additive only (`CREATE TABLE IF NOT EXISTS`: `admin_payout_config`, `payout_tds_ledger`, `referral_links`, `referral_bonuses`). Existing payout records load unchanged and show finance fields as "Not entered" (tested).
+
+### Files changed (vs `96ad348`, 34 files including HANDOFF.md)
+- **Backend:**
+  - `backend/src/lib/admin-operations.ts`
+  - `backend/src/routes/admin-operations.ts`
+  - new `backend/src/lib/payout-rules.ts`
+  - new `backend/src/lib/payee-pan.ts`
+- **Mobile admin:**
+  - new `mobile/src/components/AdminPayoutPanels.tsx`
+  - `mobile/src/components/AdminOperationsPanels.tsx` (re-exports `PayoutEntry`)
+  - `mobile/src/lib/admin-store.ts` (types only)
+  - `mobile/src/app/admin/(dashboard)/home-loans.tsx`
+  - `mobile/src/app/admin/(dashboard)/payouts.tsx`
+  - `mobile/src/app/admin/(dashboard)/settings.tsx`
+- **Mobile customer:**
+  - `mobile/src/app/customer-payouts.tsx`
+  - `mobile/src/lib/customer-payout-api.ts`
+  - new `mobile/src/lib/customer-payout-filter.ts`
+  - new `mobile/src/lib/payout-rules.ts`
+- **Form fixes:**
+  - `mobile/src/components/BirthDatePicker.tsx`
+  - `mobile/src/components/ApplicationSaved.tsx`
+  - new `mobile/src/components/FormErrorSummary.tsx`
+  - new `mobile/src/lib/request-timeout.ts`
+  - new `mobile/src/lib/submission-feedback.ts`
+  - `mobile/src/lib/{vehicle-loan,business-loan,life-insurance,service-application}-api.ts`
+  - `mobile/src/app/{vehicle,business,personal,home}-loans-details.tsx`
+- **Tests:**
+  - new `scripts/payout-rules.test.ts`
+  - new `backend/src/routes/payout-finance.test.ts`
+  - new `scripts/submission-timeout.test.ts`
+  - new `scripts/form-fixes.test.ts`
+  - new `scripts/referral-totals.test.ts`
+  - `scripts/customer-private-query.test.ts` (one assertion updated to the opt-in call)
+- **Untouched:** Home/Products/Learn/Earnings/Profile tabs, wallet/BBPS, travel, auth, onboarding (`basic-info.tsx`), `incentive-store.ts`, `product-catalog.ts`, `payout-structure.tsx`, `backend/public`, `deployment/`, `PAYOUT_CALCULATIONS_ENABLED`, lockfiles and `package.json` files.
+
+### Checks (baseline `96ad348` → after the referral-totals commit)
+| Check | Before | After |
+|---|---|---|
+| Mobile `tsc --noEmit` (5.9.3) | 0 errors | 0 errors |
+| Mobile lint (`expo lint`) | 128 problems (1 error, 127 warnings) | 122 problems (same 1 pre-existing error in `personal-loan-application-status.tsx`, 121 warnings). No new warnings; 6 removed |
+| Backend focused `tsc` (5.8.3, runtime sources) | 5 errors | same 5 pre-existing errors (`index.ts` `HeadersInit`, `auth.ts` ×2, `kyc.ts` ×2) |
+| `bun test` (each file separately) | 29 files, 148 pass / 0 fail | 34 files, 184 pass / 0 fail |
+
+**Required cases covered:**
+- Motor at 15.00 / 15.01 / 20.00 / 20.01 / 30.00 / 30.01.
+- TDS: 19,999 → 0; 20,000 → 0; 20,001 → 400.02 with PAN or 4,000.20 without PAN. Cumulative cases, ordering, a manual override in the ledger, and reversal after an edit are also covered.
+- Life: commission 25,000 → partner 5,000, Paisa-Mart revenue 20,000.
+- Vehicle on 1,00,000: 400 (New) / 1,000 (Used).
+- Referral: the 50th bonus is allowed and the 51st refused; insurance excluded; dual approval.
+- Legacy records load as "Not entered".
+- PAN never leaks.
+
+### Deviations and notes
+- One rules-test expectation was corrected. Without a PAN, the 20% catch-up on a ₹1,001 payout is capped at ₹1,001, and the balance is withheld from the next payout. The rule is unchanged; the original expectation ignored the cap.
+- Added: if a payout is edited below an earlier manual TDS amount, the manual TDS is dropped and the automatic value is used.
+- The eligibility error now names each product's milestone (Disbursed, Account Activation, Card Activation or Policy Issued).
+- `ApplicationSaved` now shows the exact success sentence (with the product and reference below it) and fires the toast. On native, the toast may sit behind the dialog, so the dialog text carries the same message.
+- Referral bonuses are excluded from Home and Earnings through the shared hook's default filter. Those screens' files were not edited.
+- `service-application-api.ts`: its imports were moved to the top of the file (a lint fix; no behaviour change).
+
+### Open items
+- **Tax review by the CA:** the TDS section and rates, the whole-year catch-up, and insurance paying the partner only (s.41).
+- **Owner walkthrough done (13 Dec 2026):** the owner walked through a local web build (WSL `expo export --platform web` of `a48f5de`, test mode, pointed only at a throwaway local backend and SQLite database). The Windows Expo dev server does not start (Metro cannot resolve `semver/functions/satisfies` for reanimated because `metro.config.js` disables hierarchical lookup); this also happens on `main` and is a separate issue. **Not run:** a native Android/iOS device check of the DOB picker, scroll-to-error and toast.
+- Finance, rates and referrals use the SQLite path (production is EC2 + SQLite). The Postgres path returns 503, as payouts already did.
+- Referral links are entered by admins; the onboarding referral code is still not sent to the server.
+- B4 (copy change) was dropped by the owner. A stale "Refer & Earn ₹500" string remains only in tracked build artifacts (`backend/public`, `deployment/approved-web.tar.gz`), which are untouched.
+
+### Next action
+1. **Branch pushed after the owner's walkthrough.** The owner opens the PR at https://github.com/vibecoding2024-bot/paisa-mart/compare/main...feature/payout-updates-20261211?expand=1 (`gh` is not installed).
+2. Review checks; merge only with explicit authorization.
+3. Build a uniquely named release and deploy it separately, under authorization, with the guarded toolkit (backup first; the backend restart is needed for the new tables and routes). Then verify the admin and customer UI live.
+
+---
+
+# HANDOFF — Customer Home: "Invite a friend" removed (26 Nov 2026) — previous state
 
 **Source:** `customer_portal_home_section.pdf` (page 1: instructions; page 2: promotional image). Only this change is in scope.
 

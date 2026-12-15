@@ -1,3 +1,5 @@
+import { announceSubmissionSuccess } from '@/lib/submission-feedback';
+import { FormErrorSummary, useErrorScroll } from '@/components/FormErrorSummary';
 import { useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import BirthDatePicker from '@/components/BirthDatePicker';
@@ -170,6 +172,7 @@ export default function PersonalLoansDetailsScreen() {
   const [existingEmi, setExistingEmi] = useState('');
   const [employmentType, setEmploymentType] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const { scrollRef, topRef, fieldRef, scrollToFirstError } = useErrorScroll();
   const submitting = useRef(false);
   const [confirmation, setConfirmation] = useState<string | null>(null);
   const [showConfirmationDetails, setShowConfirmationDetails] = useState(false);
@@ -203,6 +206,7 @@ export default function PersonalLoansDetailsScreen() {
     }
     if (!employmentType) newErrors.employmentType = 'Please select employment type';
     setErrors(newErrors);
+    if (Object.keys(newErrors).length) scrollToFirstError(newErrors);
     return Object.keys(newErrors).length === 0;
   };
 
@@ -232,6 +236,7 @@ export default function PersonalLoansDetailsScreen() {
       setReceipt(saved);
       setData(leadData);
       setSubmitError('');
+      announceSubmissionSuccess();
     },
     onError: error => setSubmitError(error instanceof Error ? error.message : 'Could not submit your application. Please try again.'),
     onSettled: () => { submitting.current = false; },
@@ -321,11 +326,13 @@ export default function PersonalLoansDetailsScreen() {
           keyboardVerticalOffset={0}
         >
           <ScrollView
+            ref={scrollRef}
             style={{ flex: 1 }}
             contentContainerStyle={{ padding: 16, paddingBottom: 32 }}
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
           >
+            <View ref={topRef} collapsable={false} />
             {/* Intro Card */}
             <Animated.View
               entering={FadeInDown.delay(50).springify()}
@@ -359,6 +366,7 @@ export default function PersonalLoansDetailsScreen() {
             </Animated.View>
 
             <Animated.View entering={FadeInDown.delay(70).springify()}>
+              <View ref={fieldRef('fullName')} collapsable={false} />
               <TextField
                 label="Full Name"
                 placeholder="Enter full name"
@@ -369,6 +377,7 @@ export default function PersonalLoansDetailsScreen() {
                 }}
                 error={errors.fullName}
               />
+              <View ref={fieldRef('mobileNumber')} collapsable={false} />
               <TextField
                 label="Mobile Number"
                 placeholder="Enter 10-digit mobile number"
@@ -380,6 +389,7 @@ export default function PersonalLoansDetailsScreen() {
                 }}
                 error={errors.mobileNumber}
               />
+              <View ref={fieldRef('cibil')} collapsable={false} />
               <NumericField
                 label="CIBIL Score"
                 placeholder="Enter CIBIL score (300-900)"
@@ -390,7 +400,9 @@ export default function PersonalLoansDetailsScreen() {
                 }}
                 error={errors.cibil}
               />
+              <View ref={fieldRef('dateOfBirth')} collapsable={false} />
               <BirthDatePicker value={dateOfBirth} onChange={value => { setDateOfBirth(value); setErrors(e => ({ ...e, dateOfBirth: '' })); }} error={errors.dateOfBirth} />
+              <View ref={fieldRef('city')} collapsable={false} />
               <TextField
                 label="City"
                 placeholder="Enter city"
@@ -401,6 +413,7 @@ export default function PersonalLoansDetailsScreen() {
                 }}
                 error={errors.city}
               />
+              <View ref={fieldRef('state')} collapsable={false} />
               <ModalDropdown
                 label="State"
                 value={state}
@@ -409,6 +422,7 @@ export default function PersonalLoansDetailsScreen() {
                 error={errors.state}
                 placeholder="Select state"
               />
+              <View ref={fieldRef('companyName')} collapsable={false} />
               <TextField
                 label="Company Name"
                 placeholder="Enter current company name"
@@ -419,6 +433,7 @@ export default function PersonalLoansDetailsScreen() {
                 }}
                 error={errors.companyName}
               />
+              <View ref={fieldRef('monthlyIncome')} collapsable={false} />
               <NumericField
                 label="Monthly Income"
                 placeholder="Enter monthly income"
@@ -430,6 +445,7 @@ export default function PersonalLoansDetailsScreen() {
                 }}
                 error={errors.monthlyIncome}
               />
+              <View ref={fieldRef('loanAmountRequired')} collapsable={false} />
               <NumericField
                 label="Loan Amount Required"
                 placeholder="Enter loan amount required"
@@ -441,6 +457,7 @@ export default function PersonalLoansDetailsScreen() {
                 }}
                 error={errors.loanAmountRequired}
               />
+              <View ref={fieldRef('existingEmi')} collapsable={false} />
               <NumericField
                 label="Existing EMI"
                 placeholder="Enter existing EMI (0 if none)"
@@ -454,6 +471,7 @@ export default function PersonalLoansDetailsScreen() {
               />
             </Animated.View>
 
+            <View ref={fieldRef('employmentType')} collapsable={false} />
             {/* Employment Type */}
             <Animated.View entering={FadeInDown.delay(80).springify()}>
               <Text
@@ -524,6 +542,7 @@ export default function PersonalLoansDetailsScreen() {
               borderTopColor: '#F3F4F6',
             }}
           >
+            <FormErrorSummary errors={errors} />
             {submitError ? (
               <Text
                 style={{

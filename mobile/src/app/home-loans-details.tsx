@@ -1,3 +1,5 @@
+import { announceSubmissionSuccess } from '@/lib/submission-feedback';
+import { FormErrorSummary, useErrorScroll } from '@/components/FormErrorSummary';
 import { useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import BirthDatePicker from '@/components/BirthDatePicker';
@@ -103,6 +105,7 @@ export default function HomeLoansDetailsScreen() {
   const [city, setCity] = useState('');
   const [state, setState] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const { scrollRef, topRef, fieldRef, scrollToFirstError } = useErrorScroll();
   const [confirmation, setConfirmation] = useState<string | null>(null);
   const [showConfirmationDetails, setShowConfirmationDetails] = useState<boolean>(false);
   const submitting = useRef<boolean>(false);
@@ -125,6 +128,7 @@ export default function HomeLoansDetailsScreen() {
     if (!city.trim()) e.city = 'Please enter city';
     if (!state) e.state = 'Please select state';
     setErrors(e);
+    if (Object.keys(e).length) scrollToFirstError(e);
     return Object.keys(e).length === 0;
   };
 
@@ -139,6 +143,7 @@ export default function HomeLoansDetailsScreen() {
       setConfirmation(saved.referenceNumber || ('HL-' + saved.id));
       setData(leadData);
       setSubmitError('');
+      announceSubmissionSuccess();
     },
     onError: error => setSubmitError(error instanceof Error ? error.message : 'Could not submit your application. Please try again.'),
     onSettled: () => { submitting.current = false; },
@@ -196,7 +201,8 @@ export default function HomeLoansDetailsScreen() {
         </LinearGradient>
 
         <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'} keyboardVerticalOffset={0}>
-          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, paddingBottom: 32 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+          <ScrollView ref={scrollRef} style={{ flex: 1 }} contentContainerStyle={{ padding: 16, paddingBottom: 32 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+            <View ref={topRef} collapsable={false} />
             <Animated.View
               entering={FadeInDown.delay(50).springify()}
               style={{ backgroundColor: '#F5F3FF', borderRadius: 14, padding: 14, flexDirection: 'row', alignItems: 'center', marginBottom: 20, borderWidth: 1, borderColor: '#DDD6FE' }}
@@ -210,6 +216,7 @@ export default function HomeLoansDetailsScreen() {
             </Animated.View>
 
             <Animated.View entering={FadeInDown.delay(70).springify()}>
+              <View ref={fieldRef('fullName')} collapsable={false} />
               <Field
                 label="Full Name"
                 placeholder="Enter full name"
@@ -217,6 +224,7 @@ export default function HomeLoansDetailsScreen() {
                 onChangeText={(v) => { setFullName(v); setErrors((e) => ({ ...e, fullName: '' })); }}
                 error={errors.fullName}
               />
+              <View ref={fieldRef('mobileNumber')} collapsable={false} />
               <Field
                 label="Mobile Number"
                 placeholder="Enter 10-digit mobile number"
@@ -225,6 +233,7 @@ export default function HomeLoansDetailsScreen() {
                 onChangeText={(v) => { setMobileNumber(v.replace(/[^0-9]/g, '').slice(0, 10)); setErrors((e) => ({ ...e, mobileNumber: '' })); }}
                 error={errors.mobileNumber}
               />
+              <View ref={fieldRef('cibil')} collapsable={false} />
               <Field
                 label="CIBIL Score"
                 placeholder="Enter CIBIL score (300-900)"
@@ -233,7 +242,9 @@ export default function HomeLoansDetailsScreen() {
                 onChangeText={(v) => { setCibil(v.replace(/[^0-9]/g, '').slice(0, 3)); setErrors((e) => ({ ...e, cibil: '' })); }}
                 error={errors.cibil}
               />
+              <View ref={fieldRef('dateOfBirth')} collapsable={false} />
               <BirthDatePicker value={dateOfBirth} onChange={(value) => { setDateOfBirth(value); setErrors(current => ({ ...current, dateOfBirth: '' })); }} error={errors.dateOfBirth} />
+              <View ref={fieldRef('monthlyIncome')} collapsable={false} />
               <Field
                 label="Monthly Income"
                 placeholder="Enter monthly income"
@@ -243,6 +254,7 @@ export default function HomeLoansDetailsScreen() {
                 onChangeText={(v) => { setMonthlyIncome(v.replace(/[^0-9]/g, '')); setErrors((e) => ({ ...e, monthlyIncome: '' })); }}
                 error={errors.monthlyIncome}
               />
+              <View ref={fieldRef('existingEmi')} collapsable={false} />
               <Field
                 label="Existing EMI"
                 placeholder="Enter existing EMI (0 if none)"
@@ -252,6 +264,7 @@ export default function HomeLoansDetailsScreen() {
                 onChangeText={(v) => { setExistingEmi(v.replace(/[^0-9]/g, '')); setErrors((e) => ({ ...e, existingEmi: '' })); }}
                 error={errors.existingEmi}
               />
+              <View ref={fieldRef('loanAmount')} collapsable={false} />
               <Field
                 label="Loan Amount Required"
                 placeholder="Enter loan amount required"
@@ -264,6 +277,7 @@ export default function HomeLoansDetailsScreen() {
             </Animated.View>
 
             <Animated.View entering={FadeInDown.delay(100).springify()}>
+              <View ref={fieldRef('loanType')} collapsable={false} />
               <Dropdown
                 label="Loan Type"
                 value={loanType}
@@ -274,6 +288,7 @@ export default function HomeLoansDetailsScreen() {
             </Animated.View>
 
             <Animated.View entering={FadeInDown.delay(120).springify()}>
+              <View ref={fieldRef('city')} collapsable={false} />
               <Field
                 label="City"
                 placeholder="Enter city"
@@ -284,6 +299,7 @@ export default function HomeLoansDetailsScreen() {
             </Animated.View>
 
             <Animated.View entering={FadeInDown.delay(140).springify()}>
+              <View ref={fieldRef('state')} collapsable={false} />
               <Dropdown
                 label="State"
                 value={state}
@@ -298,6 +314,7 @@ export default function HomeLoansDetailsScreen() {
             entering={FadeInDown.delay(160).springify()}
             style={{ paddingHorizontal: 16, paddingVertical: 12, paddingBottom: Platform.OS === 'ios' ? 24 : 12, backgroundColor: '#fff', borderTopWidth: 1, borderTopColor: '#F3F4F6' }}
           >
+            <FormErrorSummary errors={errors} />
             {submitError ? (
               <Text style={{ color: '#B91C1C', backgroundColor: '#FEF2F2', borderColor: '#FECACA', borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 7, fontSize: 12, marginBottom: 10 }}>
                 {submitError}
