@@ -434,6 +434,13 @@ export default function LoginScreen() {
                   disabled={!isValidPhone}
                   onPress={handleContinue}
                 />
+                <View style={{ marginTop: 10 }}>
+                  <ActionButton
+                    label="Explore as a guest"
+                    secondary
+                    onPress={() => router.push("/guest-preview")}
+                  />
+                </View>
               </View>
               {profile && (
                 <PressableScale

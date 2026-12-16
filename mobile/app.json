@@ -3,22 +3,23 @@
     "name": "Paisa Mart",
     "slug": "paisa-mart",
     "scheme": "paisamart",
+    "icon": "./assets/paisamart-play-icon.png",
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
-    "icon": "./assets/branding/app-icon.png",
     "ios": {
       "bundleIdentifier": "com.paisamart.app",
+      "icon": "./assets/paisamart-play-icon.png",
       "supportsTablet": true
     },
     "android": {
       "package": "com.paisamart.app",
-      "icon": "./assets/branding/app-icon.png",
+      "icon": "./assets/paisamart-play-icon.png",
       "adaptiveIcon": {
-        "foregroundImage": "./assets/branding/adaptive-icon-foreground.png",
+        "foregroundImage": "./assets/paisamart-play-icon.png",
         "monochromeImage": "./assets/branding/adaptive-icon-monochrome.png",
-        "backgroundColor": "#FD8702"
+        "backgroundColor": "#FF8A00"
       },
       "edgeToEdgeEnabled": true,
       "permissions": [
@@ -30,7 +31,7 @@
         "android.permission.READ_MEDIA_IMAGES",
         "android.permission.READ_MEDIA_VIDEO"
       ],
-      "versionCode": 8
+      "versionCode": 9
     },
     "plugins": [
       "expo-router",

@@ -25,6 +25,7 @@ import {
   ArrowUpRight,
   Info,
   Headphones,
+  MessageCircle,
 } from "lucide-react-native";
 import { Search, ArrowRight, BookOpen } from "lucide-react-native";
 import {
@@ -428,6 +429,32 @@ export default function HomeScreen() {
             Find cards, loans, insurance & more
           </Text>
           <ArrowRight size={16} color={palette.blue} />
+        </PressableScale>
+        <PressableScale
+          accessibilityLabel="Chat with Paisa assistant"
+          onPress={() => router.push("/chat")}
+          style={{
+            backgroundColor: "#FFF7EC",
+            borderColor: "#F5DFC0",
+            borderWidth: 1,
+            minHeight: 58,
+            borderRadius: 17,
+            flexDirection: "row",
+            alignItems: "center",
+            paddingHorizontal: 16,
+            gap: 12,
+            marginTop: -14,
+            marginBottom: 26,
+          }}
+        >
+          <View style={{ width: 34, height: 34, borderRadius: 12, backgroundColor: "#FFE9CA", alignItems: "center", justifyContent: "center" }}>
+            <MessageCircle size={17} color="#D87800" />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={{ color: "#563A1B", fontSize: 13, fontWeight: "700" }}>Ask Paisa assistant</Text>
+            <Text style={{ color: "#94734E", fontSize: 11, marginTop: 2 }}>Get answers with live web search</Text>
+          </View>
+          <ArrowRight size={16} color="#D87800" />
         </PressableScale>
         <Reveal delay={70}>
           <Surface style={{ padding: wide ? 26 : 18, marginBottom: 24 }}>

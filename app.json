@@ -1,5 +1,10 @@
 {
   "android": {
     "package": "com.anonymous.paisamartroot"
+  },
+  "extra": {
+    "eas": {
+      "projectId": "c28d0e51-cb1d-4410-96dc-9f879dc78296"
+    }
   }
 }

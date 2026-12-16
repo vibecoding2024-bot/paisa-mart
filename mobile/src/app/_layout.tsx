@@ -54,6 +54,7 @@ function RootLayoutNav({ colorScheme }: { colorScheme: 'light' | 'dark' | null |
         <Stack.Screen name="unlock" options={{ headerShown: false }} />
         <Stack.Screen name="mpin-setup" options={{ headerShown: false }} />
         <Stack.Screen name="basic-info" options={{ headerShown: false }} />
+        <Stack.Screen name="guest-preview" options={{ headerShown: false }} />
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="kyc" options={{ headerShown: false }} />
         <Stack.Screen name="bank-details" options={{ headerShown: false }} />
@@ -61,6 +62,8 @@ function RootLayoutNav({ colorScheme }: { colorScheme: 'light' | 'dark' | null |
         <Stack.Screen name="wallet-transfer" options={{ headerShown: false }} />
         <Stack.Screen name="wallet-statement" options={{ headerShown: false }} />
         <Stack.Screen name="support" options={{ headerShown: false }} />
+        <Stack.Screen name="chat" options={{ headerShown: false }} />
+        <Stack.Screen name="browser" options={{ headerShown: false }} />
         <Stack.Screen name="admin/index" options={{ headerShown: false }} />
         <Stack.Screen name="admin/(dashboard)" options={{ headerShown: false }} />
         <Stack.Screen name="share-card" options={{ headerShown: false }} />
